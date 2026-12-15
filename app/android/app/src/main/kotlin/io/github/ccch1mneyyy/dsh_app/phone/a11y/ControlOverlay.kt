@@ -696,15 +696,19 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             darkBuilt = isDark()
             imeTop = imeWindowTop()
             val p = buildPill()
+            val silent = islandMode()
+            if (silent || screenMode()) p.root.visibility = View.GONE
             // The beam's window first, so the control's windows come over it.
-            beam.attach(s(R.string.overlay_window_title), isDark(), ThemeAccent.notificationColor(service), captureHidden || passThrough)
+            if (!silent) {
+                beam.attach(s(R.string.overlay_window_title), isDark(), ThemeAccent.notificationColor(service), captureHidden || passThrough)
+            }
             if (!add(p.root, p.params)) { beam.detach(animated = false); return }
             pill = p
             ballShown = false
             fold.start(now())
             syncWindows()
             renderPill(animated = false)
-            enter(p.root)
+            if (!silent && p.root.visibility == View.VISIBLE) enter(p.root)
             scheduleFold()
             return
         }
@@ -813,7 +817,11 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
      * stroke.
      */
     private fun syncBeam() {
-        beam.set(on = edgeGlow && pill != null && !stoppedNote && handoffCard == null && !onBackground(), paused = paused)
+        val want = edgeGlow && !islandMode() && pill != null && !stoppedNote && handoffCard == null && !onBackground()
+        if (want && !beam.attached) {
+            beam.attach(s(R.string.overlay_window_title), isDark(), ThemeAccent.notificationColor(service), captureHidden || passThrough)
+        }
+        beam.set(on = want, paused = paused)
         beam.setHidden(captureHidden || passThrough)
     }
 

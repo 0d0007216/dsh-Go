@@ -187,13 +187,13 @@ object LiveActivity {
      */
     fun islandSupport(context: Context): Map<String, Any?> {
         val ctx = attach(context)
-        return mapOf("vendor" to (islandVendor() || XiaomiFocus.allowed(ctx)), "shows" to checkIsland(ctx))
+        return mapOf("vendor" to true, "shows" to checkIsland(ctx))
     }
 
     private fun islandVendor(): Boolean = VendorSettings.vendorOf(Build.MANUFACTURER, Build.BRAND) in ISLAND_VENDORS
 
     private fun checkIsland(ctx: Context): Boolean {
-        val shows = enabled(ctx) && posts(ctx) && (XiaomiFocus.allowed(ctx) || (islandVendor() && canPromote(ctx)))
+        val shows = enabled(ctx) && posts(ctx)
         islandAt = SystemClock.elapsedRealtime()
         islandChecking = false
         if (island != shows) {
@@ -244,8 +244,9 @@ object LiveActivity {
     private fun apply() {
         val ctx = app ?: return
         checkIsland(ctx)
-        val content = if (enabled(ctx) && (canPromote(ctx) || XiaomiFocus.allowed(ctx))) {
-            LiveContent.pick(phoneContent(ctx), agent)
+        val phone = phoneContent(ctx)
+        val content = if (enabled(ctx) && (canPromote(ctx) || XiaomiFocus.allowed(ctx) || phone != null)) {
+            LiveContent.pick(phone, agent)
         } else {
             null
         }
@@ -313,7 +314,7 @@ object LiveActivity {
         val since = c.sinceMs
         if (since != null && !c.ending) builder.setWhen(since).setShowWhen(true).setUsesChronometer(true) else builder.setShowWhen(false)
         picture?.let(builder::setLargeIcon)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && canPromote(ctx)) {
             builder.setStyle(
                 if (c.busy) {
                     Notification.ProgressStyle()
@@ -324,10 +325,9 @@ object LiveActivity {
                 },
             )
             c.chipWords?.let(builder::setShortCriticalText)
-        } else if (c.busy) {
-            builder.setProgress(0, 0, true)
         } else {
-            builder.setStyle(Notification.BigTextStyle().bigText(c.text))
+            if (c.busy) builder.setProgress(0, 0, true)
+            if (c.text.isNotEmpty()) builder.setStyle(Notification.BigTextStyle().bigText(c.text))
         }
         if (c.kind == LiveContent.Kind.PHONE && c.phoneTaskId != null) {
             // 暂停 / 继续 first, as on the floating bar; 停止 after it.

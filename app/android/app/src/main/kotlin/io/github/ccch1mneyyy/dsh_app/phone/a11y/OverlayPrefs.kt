@@ -47,8 +47,8 @@ data class OverlayPrefs(
          */
         const val DEFAULT_AUTO_FOLD = false
 
-        /** On: while DSH works the screen's edge glows; off leaves the screen as it is. */
-        const val DEFAULT_EDGE_GLOW = true
+        /** Off by default in silent build: no screen edge glow unless the user turns it on. */
+        const val DEFAULT_EDGE_GLOW = false
 
         /** On: where the phone's own island takes the task (LiveActivity.islandShows), it is shown there instead of the floating bar. */
         const val DEFAULT_SYSTEM_ISLAND = true

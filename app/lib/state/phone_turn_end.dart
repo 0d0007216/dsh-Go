@@ -36,7 +36,7 @@ class PhoneReturnPrefController extends Notifier<bool> {
   @override
   bool build() {
     _loaded = _load();
-    return true;
+    return false;
   }
 
   Future<void> _load() async {
