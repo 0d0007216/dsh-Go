@@ -17,4 +17,4 @@
     android:canTakeScreenshot="true"
     android:notificationTimeout="0"
     android:description="@string/phone_a11y_description"
-    android:isAccessibilityTool="false" />
+    android:isAccessibilityTool="true" />

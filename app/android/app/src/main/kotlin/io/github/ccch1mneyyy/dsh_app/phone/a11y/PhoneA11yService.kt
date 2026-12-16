@@ -133,11 +133,34 @@ class PhoneA11yService : AccessibilityService() {
                 AccessibilityEvent.TYPE_TOUCH_INTERACTION_START)) companionActivityAt = android.os.SystemClock.uptimeMillis()
         // A keyboard coming or going moves the control clear of it.
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) overlay?.onWindowsChanged()
-        // Readable images need source/local revalidation; unreadable images retire on a window event.
-        // Only an identified control window is exempt; switching to DSH itself is still a transition.
+        // Readable images need source/local revalidation; unreadable images retire on a real window transition.
+        // Exempt our own overlays (control + floating pet) and small system chrome (status bar, island).
         if (event != null && invalidatesVisual(event.eventType) {
-            overlay?.ownsWindow(event.windowId) == true
+            overlay?.ownsWindow(event.windowId) == true || isNonContentWindowEvent(event)
         }) driver?.windowChanged()
+    }
+
+    private fun isNonContentWindowEvent(event: AccessibilityEvent): Boolean {
+        val pkg = event.packageName?.toString()
+        if (pkg == "com.android.systemui" && event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) return true
+        val wid = event.windowId
+        if (wid < 0) return false
+        return try {
+            val all = windows ?: return false
+            val w = all.firstOrNull { it.id == wid } ?: return false
+            when (w.type) {
+                android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> true
+                android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM -> {
+                    val r = android.graphics.Rect()
+                    w.getBoundsInScreen(r)
+                    val dm = resources.displayMetrics
+                    val screenArea = (dm.widthPixels.toLong() * dm.heightPixels.toLong()).coerceAtLeast(1L)
+                    val area = r.width().toLong().coerceAtLeast(0L) * r.height().toLong().coerceAtLeast(0L)
+                    area * 2 < screenArea
+                }
+                else -> false
+            }
+        } catch (_: Throwable) { false }
     }
 
     /**

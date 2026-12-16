@@ -258,9 +258,9 @@ class PhoneTaskSessions(
 
     internal fun admitFrom(attribution: PhoneCaller?, parentDeadlineMs: Long? = null, companionDomain: CompanionDomain?): Admission {
         val startedAt = clock()
-        // Only ambient recovery needs platform state. Bind the out-of-lock read to its stop epoch.
+        // Only recovery for a new run needs platform state. Bind the out-of-lock read to its stop epoch.
         val readinessEpoch = synchronized(lock) {
-            epoch.takeIf { attribution?.runLifecycle == 1 && attribution.sessionId in recoverableStoppedSessions }
+            epoch.takeIf { attribution?.runLifecycle == 1 && attribution.sessionId in stoppedSessions }
         }
         val ambientReady = readinessEpoch != null && recoveryReady()
         return synchronized(lock) {
@@ -305,9 +305,10 @@ class PhoneTaskSessions(
     }
 
     // Registry lock held. Never clear a stopped Task or its old admission/owner fence.
+    // Allow a brand-new runId (new user turn or next goal round) once prior stopped runs have drained.
     private fun recoverAmbientStop(key: Key, ambientReady: Boolean): Boolean {
         val sessionId = key.sessionId ?: return false
-        if (key in entries || sessionId !in recoverableStoppedSessions || !ambientReady) return false
+        if (key in entries || sessionId !in stoppedSessions || !ambientReady) return false
         val records = (entries.values + retiring).filter { it.sessionId == sessionId }
         if (records.any { it.pending > 0 || it.running || it.closing || it.cancelling || it.cleanupFailed ||
                 it.journalFailed || !it.resourcesReleased || it.skillScope?.settled == false ||

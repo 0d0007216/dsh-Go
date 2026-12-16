@@ -57,11 +57,18 @@ jobs:
             (cd android && gradle wrapper --gradle-version "$GRADLE_VERSION")
           fi
 
-      - name: Cache persistent custom debug keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: dsh-custom-debug-keystore-v1
+      - name: Configure permanent release signing keystore
+        env:
+          CUSTOM_KEYSTORE_B64: ${{ secrets.CUSTOM_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$CUSTOM_KEYSTORE_B64" ]; then
+            printf '%s' "$CUSTOM_KEYSTORE_B64" | base64 -d > app/android/app/dsh-custom-release.p12
+            keytool -list -keystore app/android/app/dsh-custom-release.p12 -storetype PKCS12 -storepass dshcustomrelease2026 > /dev/null
+            printf 'storeFile=dsh-custom-release.p12\nstorePassword=dshcustomrelease2026\nkeyAlias=dsh-custom\nkeyPassword=dshcustomrelease2026\n' > app/android/key.properties
+            echo "Permanent release keystore configured."
+          else
+            echo "WARNING: CUSTOM_KEYSTORE_B64 secret missing; falling back to debug keystore."
+          fi
 
       - name: Cache arm64 runtime and tawcroot outputs
         id: cache-runtime
@@ -70,7 +77,7 @@ jobs:
           path: |
             runtime/out
             runtime/out-tawcroot
-          key: dsh-runtime-arm64-${{ hashFiles('runtime/**') }}
+          key: dsh-runtime-arm64-${{ hashFiles('runtime/build-runtime.sh', 'runtime/tawcroot/source.json', 'runtime/patches/**') }}
 
       - name: Build arm64 runtime bundle
         if: steps.cache-runtime.outputs.cache-hit != 'true'

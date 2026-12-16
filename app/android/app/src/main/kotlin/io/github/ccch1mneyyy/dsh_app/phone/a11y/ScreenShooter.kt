@@ -88,8 +88,9 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
         // l10n:keep agent screenshot result
         if (Build.VERSION.SDK_INT < 30) return Shot(null, null, null, false, "本机系统低于 Android 11，不支持无障碍截图")
         val useWindow = Build.VERSION.SDK_INT >= 34 && window != null
+        var usedDisplayFallback = false
         var hiddenOverlayWindowIds: Set<Int> = emptySet()
-        val raw = if (useWindow) capture(timeoutMs) { cb -> service.takeScreenshotOfWindow(window.id, callbackExecutor, cb) }
+        var raw = if (useWindow) capture(timeoutMs) { cb -> service.takeScreenshotOfWindow(window.id, callbackExecutor, cb) }
         else {
             try {
                 hiddenOverlayWindowIds = overlay.hideForCaptureWithReceipt()
@@ -97,6 +98,27 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
                 capture(timeoutMs) { cb -> service.takeScreenshot(Display.DEFAULT_DISPLAY, callbackExecutor, cb) }
             } finally { overlay.hideForCapture(false) }
         }
+        // Single-window capture on Android 14+ can return black on hardware video SurfaceViews (e.g. Douyin).
+        // Fall back to full-display capture within the remaining budget before giving up.
+        val firstBmp = raw.bitmap
+        if (useWindow && !raw.secure && (firstBmp == null || looksBlack(firstBmp))) {
+            val left = deadline - SystemClock.uptimeMillis()
+            if (left > 400) {
+                val fallback = try {
+                    hiddenOverlayWindowIds = overlay.hideForCaptureWithReceipt() ?: emptySet()
+                    capture(left) { cb -> service.takeScreenshot(Display.DEFAULT_DISPLAY, callbackExecutor, cb) }
+                } finally { overlay.hideForCapture(false) }
+                val fb = fallback.bitmap
+                if (!fallback.secure && fb != null && !looksBlack(fb)) {
+                    firstBmp?.recycle()
+                    raw = fallback
+                    usedDisplayFallback = true
+                } else {
+                    fb?.recycle()
+                }
+            }
+        }
+        val capturedWindow = useWindow && !usedDisplayFallback
         // l10n:keep agent screenshot result
         if (raw.secure) return Shot(null, null, null, true, "此页面禁止截图（安全窗口）")
         // l10n:keep agent screenshot result
@@ -107,7 +129,7 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
             val grid = frameWanted?.let { CompanionScreenChange.grid(bitmap) }
             if (grid != null && !frameWanted!!(grid)) return Shot(null, null, null, false, null,
                 raw.takenAtMillis, rawWidth = bitmap.width, rawHeight = bitmap.height,
-                capturedWindowId = if (useWindow) window.id else null,
+                capturedWindowId = if (capturedWindow) window!!.id else null,
                 hiddenOverlayWindowIds = hiddenOverlayWindowIds, luminanceGrid = grid)
             val cancelled = { Thread.currentThread().isInterrupted || localTextCancelled() ||
                 synchronized(captureLock) { closed } }
@@ -116,7 +138,7 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
                 localOcr.recognize(bitmap, deadline, cancelled)
             }
             val takenAt = raw.takenAtMillis
-            val origin = if (useWindow) window.bounds else screen
+            val origin = if (capturedWindow) window!!.bounds else screen
             val frame = VisualFrame.capture(bitmap.width, bitmap.height) { y, row ->
                 bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
             }
@@ -131,13 +153,13 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
             if (redactions.omitImage) return Shot(null, null, geometry, false,
                 "未能确定秘密字段的值区域，已省略整张截图", takenAt, localText = localText, // l10n:keep agent screenshot result
                 rawWidth = bitmap.width, rawHeight = bitmap.height, viewport = viewport,
-                capturedWindowId = if (useWindow) window.id else null,
+                capturedWindowId = if (capturedWindow) window!!.id else null,
                 hiddenOverlayWindowIds = hiddenOverlayWindowIds, luminanceGrid = grid)
             val observation = ImageObservation(geometry, raw.capturedUptimeMs, frame,
                 secretBounds = redactions.secretBounds, readableTree = readableTree)
             if (!image) return Shot(null, null, geometry, false, null, takenAt, observation,
                 localText, bitmap.width, bitmap.height, viewport,
-                capturedWindowId = if (useWindow) window.id else null,
+                capturedWindowId = if (capturedWindow) window!!.id else null,
                 hiddenOverlayWindowIds = hiddenOverlayWindowIds, luminanceGrid = grid)
             var scaled = if (factor < 1f) Bitmap.createScaledBitmap(bitmap, w, h, true) else bitmap
             if (scaled === bitmap || !scaled.isMutable) {
@@ -151,7 +173,7 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
                 scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
                 return Shot(out.toByteArray(), "image/jpeg", geometry, false, null, takenAt,
                     observation, localText, bitmap.width, bitmap.height, viewport,
-                    capturedWindowId = if (useWindow) window.id else null,
+                    capturedWindowId = if (capturedWindow) window!!.id else null,
                     hiddenOverlayWindowIds = hiddenOverlayWindowIds, luminanceGrid = grid)
             } finally { scaled.recycle() }
         } finally { bitmap.recycle() }

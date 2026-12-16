@@ -1413,8 +1413,29 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 "系统未确认这次${if (a.long) "长按" else "点击"}「$what」完成，可能已有部分效果；请先核对新屏幕，不要直接重试。", ok = false,
                 beforeDispatch = dispatchObservation, dispatchDeadline = deadline,
                 numberedTap = true, admittedTap = admittedTap)
+            // Fake-click guard: some custom Android/WebView/mini-program controls return true from
+            // ACTION_CLICK while only handling touch gestures. If zero accessibility events arrive
+            // within 280 ms on a non-sensitive ordinary tap, automatically fall back to a real finger tap.
+            var tapNote = "已提交${if (a.long) "长按" else "点击"}「$what」。"
+            if (!a.long && (out.via == Actuator.Via.NODE || out.via == Actuator.Via.ANCESTOR) &&
+                r.el.sensitiveWord == null && !r.el.password && !r.el.secret && !r.el.editable &&
+                !cancelled(gen) && allowed() && deadline.permits()) {
+                val waitEnd = SystemClock.uptimeMillis() + 280L
+                while (clock.count == before && SystemClock.uptimeMillis() < waitEnd && !cancelled(gen) && allowed()) {
+                    clock.pause(50) { cancelled(gen) || clock.count != before }
+                }
+                if (clock.count == before && !cancelled(gen) && allowed() && deadline.permits()) {
+                    val clipped = r.el.bounds.intersect(r.cap.screen)
+                    if (!clipped.isEmpty && !ProtectedPages.ownNotificationAt(r.cap.windows, ownPackage, clipped.centerX, clipped.centerY, clipped.centerX, clipped.centerY)) {
+                        val gestureOk = actuator.tap(clipped.centerX, clipped.centerY, long = false) { send ->
+                            !cancelled(gen) && allowed() && deadline.permits() && send()
+                        }
+                        if (gestureOk) tapNote = "已提交点击「$what」（无障碍未响应，已自动补发真实手势点击）。"
+                    }
+                }
+            }
             // l10n:keep agent screen result
-            return after(before, r.snap, gen, "已提交${if (a.long) "长按" else "点击"}「$what」。",
+            return after(before, r.snap, gen, tapNote,
                 navigation = navigation.takeIf { out.via == Actuator.Via.NODE },
                 beforeDispatch = dispatchObservation, dispatchDeadline = deadline,
                 numberedTap = true, admittedTap = admittedTap)
@@ -1664,9 +1685,17 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 val submitted = sameInput && id >= 0 && fresh.node.actionList.any { it.id == id } &&
                     notificationTargetCurrent(fresh) && !cancelled(gen) && allowed() && deadline.permits() && fresh.node.performAction(id)
                 if (submitted) message += "已提交键盘上的发送 / 搜索操作。" // l10n:keep agent screen result
-                else return after(before, r.snap, gen,
-                    "$message 但键盘提交未获系统确认；不要重复输入或提交，请先核对新屏幕。", // l10n:keep agent screen result
-                    ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
+                else {
+                    val submitBtnHint = ScreenFormat.format(ScreenInput(r.snap.id, r.snap.appLabel, fresh.cap.packageName,
+                        fresh.cap.screen.width, fresh.cap.screen.height, fresh.cap.keyboardShown, fresh.cap.windows))
+                        .elements.firstOrNull { el ->
+                            el.kind == ElementKind.ITEM && el.clickable && el.sensitiveWord == null &&
+                                el.label.trim() in setOf("搜索", "查找", "前往", "确认", "Search", "Go")
+                        }?.let { "（页面可见「${it.label.trim()}」按钮，请直接 tap 该按钮提交。）" } ?: ""
+                    return after(before, r.snap, gen,
+                        "$message 但键盘提交未获系统确认；不要重复输入，请核对新屏幕并直接点页面搜索/发送按钮。$submitBtnHint", // l10n:keep agent screen result
+                        ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
+                }
             } finally { fresh.cap.recycle() }
         }
         return after(before, r.snap, gen, message, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)

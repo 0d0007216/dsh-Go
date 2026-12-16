@@ -217,11 +217,19 @@ internal object TreeCapture {
                     w.id, if (w.type == AccessibilityWindowInfo.TYPE_SYSTEM) WindowKind.SYSTEM else WindowKind.APP,
                     pkg, title, bounds, node,
                 )
-                if (emptyFront || share >= 0.8) break // do not read through an unreadable front window
+                // vivo's anti-launch prompt ("防拉起服务") is a modal dialog over the caller;
+                // stop reading there so DSH's own underlying window doesn't trigger own-app refusal.
+                val modalJumpPrompt = chosen.size == 1 && pkg == "com.vivo.appfilter"
+                if (emptyFront || share >= 0.8 || modalJumpPrompt) break // do not read through an unreadable front window
             }
         } finally {
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT < 33) all.orEmpty().forEach { runCatching { it.recycle() } }
+        }
+        val filteredImageWindows = if (topPackage == "com.vivo.appfilter") {
+            imageWindows.filterNot { it.packageName == ownPackage }
+        } else {
+            imageWindows.toList()
         }
         val allTargetWindowsRead = all != null && chosen.isNotEmpty() && chosen.size == st.contentWindows
         return Capture(
@@ -240,7 +248,7 @@ internal object TreeCapture {
             visualComplete = visual?.second == true && st.visualComplete && !st.truncated && !st.partial &&
                 hidden == null && unreadable == null && chosen.size == 1 && chosen.single().id == visual?.first,
             visualOcclusions = visual?.third.orEmpty(),
-            imageWindows = imageWindows.toList(),
+            imageWindows = filteredImageWindows,
             typedTransitions = st.typedTransitions.takeIf { st.typedFresh },
             typedEvents = st.typedEvents.takeIf { st.typedFresh },
             visitedNodes = st.visitedNodes,
