@@ -2031,7 +2031,7 @@ class PhoneCore(
         )
     }
 
-    private fun awaitMainDriver(owner: PhoneTasks.Owner, maxWaitMs: Long = 1_500L): PhoneDriver? {
+    private fun awaitMainDriver(owner: PhoneTasks.Owner, maxWaitMs: Long = 3_000L): PhoneDriver? {
         val initial = env.driver(PhoneScreen.MAIN, owner)
         if (initial != null && initial.availability().ok) return initial
         if (!current(owner) || !env.enabled() || env.isLocked()) return env.driver(PhoneScreen.MAIN, owner)
@@ -2051,6 +2051,8 @@ class PhoneCore(
         fun read(driver: PhoneDriver, useRuntimeWait: Boolean): ScreenSnapshot? {
             if (!current(owner)) return null
             val settled = if (useRuntimeWait && waitForStable) driver.awaitRuntime(RuntimeWait(remainingMs = { 3000L }, timeoutMs = 3000L)) else null
+            if (settled != null && settled.frame == null && settled.outcome == PlanOutcome.STOPPED &&
+                current(owner) && !Thread.currentThread().isInterrupted) throw InterruptedException()
             if (!current(owner)) return null
             var snap = settled?.frame?.snapshot ?: driver.observe(detail = false, image = false)
             if (waitForStable) {
@@ -2074,7 +2076,7 @@ class PhoneCore(
         } catch (e: InterruptedException) {
             if (!current(owner) || Thread.currentThread().isInterrupted) throw e
             try {
-                val fresh = awaitMainDriver(owner, 1_500L) ?: return null
+                val fresh = awaitMainDriver(owner, 3_000L) ?: return null
                 if (!fresh.availability().ok) return null
                 read(fresh, useRuntimeWait = false)
             } catch (retry: InterruptedException) {
@@ -2434,11 +2436,19 @@ class PhoneCore(
         lastScreen = which
         say(owner, if (which == PhoneScreen.BACKGROUND) ui.get("phone_reading_background", "DSH 正在看后台屏") else ui.get("phone_reading_screen", "DSH 正在看屏幕")) // l10n:keep test default
         if (!current(owner)) return stoppedOut(summary)
-        val snap = driver.observe(detail = a.bool("detail") == true, image = a.strictBool("image") == true,
-            automaticImage = !a.provided("image"))
+        val detail = a.bool("detail") == true
+        val image = a.strictBool("image") == true
+        val automaticImage = !a.provided("image")
+        val (activeDriver, snap) = try {
+            driver to driver.observe(detail = detail, image = image, automaticImage = automaticImage)
+        } catch (e: InterruptedException) {
+            if (which != PhoneScreen.MAIN || !current(owner) || Thread.currentThread().isInterrupted) throw e
+            val fresh = awaitMainDriver(owner, 3_000L) ?: throw e
+            fresh to fresh.observe(detail = detail, image = image, automaticImage = automaticImage)
+        }
         if (!current(owner) || !tasks.setAppIfCurrent(owner, snap.appLabel)) return stoppedOut(summary)
         val policy = env.policies()
-        val shown = returnedScreen(driver, snap, owner, policy)
+        val shown = returnedScreen(activeDriver, snap, owner, policy)
         val refused = snap.hidden || safety.checkReadSources(policy,
             snap.readPackages + listOfNotNull(snap.packageName)) != null
         return Out(

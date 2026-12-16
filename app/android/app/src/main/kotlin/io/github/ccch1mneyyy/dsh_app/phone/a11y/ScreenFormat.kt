@@ -197,7 +197,8 @@ object ScreenFormat {
 
         val header = StringBuilder()
         val notes = input.notes.toMutableList()
-        val poor = textNodes < POOR_TREE && windows.isNotEmpty()
+        val visibleItems = lines.sumOf { it.elementCount() }
+        val poor = windows.isNotEmpty() && (textNodes < POOR_TREE || visibleItems < POOR_TREE || input.unreadable)
         // 读不到内容(大概率被敏感视图策略挡了)不能说成"游戏、自绘界面",那会把模型带到
         // 另一个方向;这时 publish() 已经给了一条更准确的说明。
         if (poor && !input.unreadable && toolHints) notes += POOR_TREE_NOTE

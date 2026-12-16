@@ -1438,10 +1438,11 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     }
 
     override fun onAccessibilityTeardown(reason: String, stillEnabled: Boolean) {
+        val mayRecover = isEnabled() && (stillEnabled || A11yKeeper.granted(app))
         synchronized(a11yRebindLock) {
             pendingA11yStop?.let { main.removeCallbacks(it) }
             pendingA11yStop = null
-            if (stillEnabled) {
+            if (mayRecover) {
                 val stop = object : Runnable {
                     override fun run() {
                         synchronized(a11yRebindLock) {
@@ -1456,7 +1457,11 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                 main.postDelayed(stop, A11Y_REBIND_GRACE_MS)
             }
         }
-        if (!stillEnabled) onStopAllRequested(reason, PhoneTasks.StopSource.ENVIRONMENT)
+        if (!mayRecover) {
+            onStopAllRequested(reason, PhoneTasks.StopSource.ENVIRONMENT)
+        } else if (!stillEnabled && A11yKeeper.granted(app)) {
+            ticker.execute { keep() }
+        }
     }
 
     override fun onAccessibilityChanged(connected: Boolean) {
@@ -1583,7 +1588,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
         /** How long a call needing the main screen waits for 自动恢复无障碍 to bring it back. */
         private const val KEEPER_WAIT_MS = 3_000L
-        private const val A11Y_REBIND_GRACE_MS = 2_000L
+        private const val A11Y_REBIND_GRACE_MS = 3_000L
 
         /** Installer packages of app stores; anything else (or none) counts as sideloaded. */
         private val STORES = setOf(

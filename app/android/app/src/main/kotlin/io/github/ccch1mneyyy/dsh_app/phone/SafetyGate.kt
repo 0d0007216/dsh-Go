@@ -351,7 +351,7 @@ class SafetyGate(
         // keep popping a blocking confirmation card unless a hard/per-write rule is involved.
         val alwaysUnreadableCoordinate = p.confirmMode == ConfirmMode.ALWAYS && unreadableCoordinate &&
             !everyWrite && word == null && !retryOnce && !secret &&
-            pkg != null && pkg !in p.denyPackages && !isOwnPackage(pkg)
+            (pkg == null || (pkg !in p.denyPackages && !isOwnPackage(pkg)))
         if (!retryOnce && (!unreadableCoordinate || alwaysUnreadableCoordinate) &&
             (waived(p) || approvedCoordinate || (!forceOnce && roundGranted(p, pkg, reason)))) return Verdict.Allow
         val actionApp = appLabel ?: pkg ?: uiText.get("phone_current_app", "当前应用") // l10n:keep test default

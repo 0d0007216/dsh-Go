@@ -184,12 +184,12 @@ class KeeperPlan(private val pkg: String, private val cls: String) {
         const val UNBOUND_MS = 10_000L
 
         /** Bound this long: the next loss starts the backoff over. */
-        const val STABLE_MS = 60_000L
+        const val STABLE_MS = 3_000L
 
-        private const val FIRST_WAIT_MS = 5_000L
+        private const val FIRST_WAIT_MS = 400L
         private const val MAX_WAIT_MS = 10 * 60_000L
 
-        /** After the [n]th write in a row: 5 s, 10 s, 20 s … at most 10 minutes. */
+        /** After the [n]th write in a row: 400 ms, 800 ms, 1.6 s … at most 10 minutes. */
         fun backoff(n: Int): Long = minOf(FIRST_WAIT_MS shl (n - 1).coerceIn(0, 7), MAX_WAIT_MS)
     }
 }

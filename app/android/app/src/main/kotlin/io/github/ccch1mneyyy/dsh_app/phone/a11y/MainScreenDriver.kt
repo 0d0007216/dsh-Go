@@ -361,7 +361,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 // l10n:keep agent screen result
                 left < 900 -> text.append("\n提示：读屏用时过长，这次没有附截图。")
                 else -> {
-                    val window = cap.windows.firstOrNull { it.kind == WindowKind.APP && it.id == cap.visualWindowId } ?: cap.windows.singleOrNull()
+                    val window = cap.windows.firstOrNull { it.kind == WindowKind.APP && it.id == cap.visualWindowId }
+                        ?: cap.windows.firstOrNull { it.kind == WindowKind.APP } ?: cap.windows.singleOrNull()
                     val secrets = secretFieldBounds(cap.windows)
                     val shot = shooter.shoot(window, cap.screen, snap.screen.elements, secrets, minOf(left - 300, 3_000),
                         image = publicImage,
@@ -1589,7 +1590,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 val connection = inputMethodConnection()
                 if (focus == null && observedType == null && connection == null)
                     return ActionResult(false, "当前没有聚焦的输入框，无法输入。请先点输入框或交还用户。").beforeWrite()
-                if (focus != null && (!focus.isFocused || !focus.isEditable || !focus.isEnabled))
+                if (connection == null && focus != null && (!focus.isFocused || !focus.isEditable || !focus.isEnabled))
                     return ActionResult(false, "当前没有聚焦的可输入输入框。请先点输入框或交还用户。").beforeWrite()
                 val secret = (focus != null && (focus.isPassword || isSecretField(focus))) ||
                     (observedType != null && isSecretInputType(observedType)) ||
@@ -2565,16 +2566,17 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         try {
             return TreeCapture.capture(service, screenBox(), ownPackage, timeoutMs, transitions.takeIf { fresh }, events.takeIf { fresh }, imageTransitions, generation).also { cap ->
                 runtimeWaits.current()?.recordNodes(cap.visitedNodes.toLong())
-                val window = cap.windows.singleOrNull()
+                val window = cap.windows.firstOrNull { it.kind == WindowKind.APP } ?: cap.windows.singleOrNull()
                 val titles = cap.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(window?.root, cap.screen.height)
                 val known = fresh && published() && window != null && window.kind == WindowKind.APP &&
-                    window.id == cap.visualWindowId && !cap.ownAppInFront && !cap.systemInFront &&
-                    !cap.truncated && !cap.partial && cap.hiddenWindowTitle == null &&
+                    !cap.ownAppInFront && !cap.systemInFront &&
+                    !cap.truncated && cap.hiddenWindowTitle == null &&
+                    !window.packageName.isNullOrBlank() &&
                     secretFieldBounds(cap.windows).isEmpty() &&
                     !isProtectedPage(service, cap.packageName, titles)
                 val current = synchronized(publications) {
                     if (generation != abortGen) false else {
-                        visual.observed(if (known) cap.visualWindowId else null, if (known) cap.packageName else null)
+                        visual.observed(if (known) window?.id else null, if (known) window?.packageName else null)
                         true
                     }
                 }

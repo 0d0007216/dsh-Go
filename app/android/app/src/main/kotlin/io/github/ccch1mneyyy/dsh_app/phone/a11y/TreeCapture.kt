@@ -135,7 +135,7 @@ internal object TreeCapture {
             val apps = mutableListOf<Int>()
             val occlusions = mutableListOf<Box>()
             var complete = true
-            for (w in all) {
+            for (w in sorted) {
                 w.getBoundsInScreen(st.rect)
                 val box = Box(st.rect.left, st.rect.top, st.rect.right, st.rect.bottom).intersect(screen)
                 if (box.isEmpty) continue
@@ -157,7 +157,7 @@ internal object TreeCapture {
                     else -> { complete = false; occlusions += box } // IME, divider, magnifier or unknown overlay.
                 }
             }
-            Triple(apps.singleOrNull(), complete && apps.size == 1, occlusions.toList())
+            Triple(apps.firstOrNull(), complete && apps.size == 1, occlusions.toList())
         }.getOrNull()
         val imageWindows = mutableListOf<CapturedImageWindow>()
         val chosen = mutableListOf<UiWindow>()
