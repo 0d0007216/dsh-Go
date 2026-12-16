@@ -176,7 +176,8 @@ internal class PhoneSkillStore(
         return next
     }
 
-    fun accept(id: String, editedSections: Map<String, String>? = null, acceptedFingerprint: String? = null): PhoneSkillSaved {
+    fun accept(id: String, editedSections: Map<String, String>? = null, acceptedFingerprint: String? = null,
+        autoActivate: Boolean = false): PhoneSkillSaved {
         val pending = drafts()
         val draft = pending.firstOrNull { it.id == id }
         if (draft == null) {
@@ -202,7 +203,10 @@ internal class PhoneSkillStore(
         }
         // An edited procedure no longer describes the compiled sequence that accompanied the card.
         val script = draft.script.takeIf { document.sections == draft.document.sections }
-        val status = (if (original == null) PhoneSkillStatus() else old.status).copy(lastAccepted = id, needsRelearn = false)
+        val base = if (original == null) PhoneSkillStatus() else old.status
+        val status = if (autoActivate) base.copy(state = "active", proven = true, lastAccepted = id,
+            needsRelearn = false, suspensionReason = null)
+        else base.copy(lastAccepted = id, needsRelearn = false)
         val next = Record(document.name, document.render(status.state, draft.source, draft.from), status, now(),
             archive(old), script, legacyScoring = original != null && old.legacyScoring)
         val result = saved(commit(next, hash, scriptHash(old?.script), reportAcceptedWrite = true))

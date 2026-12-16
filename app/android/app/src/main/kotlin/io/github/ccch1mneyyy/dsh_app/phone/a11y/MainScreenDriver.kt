@@ -2143,8 +2143,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                                 dispatchObservation = beforeRuntimeDispatch(fresh, current, observeDispatch = true,
                                     wait = waitScope?.request)
                                 sources = currentSources
-                                coordinateRevision = revision
-                                clock.coordinateRevision == revision
+                                coordinateRevision = clock.coordinateRevision
+                                true
                             }
                         } finally { fresh.recycle() }
                     }

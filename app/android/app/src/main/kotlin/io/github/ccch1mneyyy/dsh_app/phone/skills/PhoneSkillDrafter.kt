@@ -13,6 +13,14 @@ internal object PhoneSkillDrafter {
         if (trace.textDraftSkip != null) return null
         val apps = trace.steps.filter { it.receipt == PhoneTaskTrace.Receipt.RETURNED_OK }
             .mapNotNull { it.packageName }.distinct()
+        val succeeded = trace.steps.filter { it.receipt == PhoneTaskTrace.Receipt.RETURNED_OK }
+        val cleanSteps = succeeded.filter { step ->
+            step.screenChanged != false ||
+                step.action == PhoneTaskTrace.Action.OPEN_APP ||
+                step.action == PhoneTaskTrace.Action.TYPE ||
+                step.action == PhoneTaskTrace.Action.TYPE_SUBMIT
+        }.ifEmpty { succeeded }
+        if (cleanSteps.isEmpty()) return null
         val references = targets.mapIndexed { index, target -> "S${index + 1}" to target }.toMap()
         val procedures = references.map { (reference, target) ->
             val doc = target.document
@@ -27,7 +35,7 @@ internal object PhoneSkillDrafter {
             "handoff_after_observed_actions" to trace.handoff?.afterObservedActions,
             "confirmation_not_granted" to trace.confirmationUnresolved,
             "available_tools" to PhoneToolCatalog.names.map { "mcp__phone__" + it },
-            "actions" to trace.steps.map { step ->
+            "actions" to cleanSteps.map { step ->
                 buildMap<String, Any?> {
                     put("action", step.action.name)
                     step.packageName?.let { put("app", it) }
@@ -35,16 +43,7 @@ internal object PhoneSkillDrafter {
                     step.anchor?.let { put("public_control", it.name) }
                     if (step.action in setOf(PhoneTaskTrace.Action.TYPE, PhoneTaskTrace.Action.TYPE_SUBMIT))
                         put("input", if (english) "<input>" else "<输入内容>")
-                    put("result", when (step.receipt) {
-                        PhoneTaskTrace.Receipt.RETURNED_OK -> when (step.screenChanged) {
-                            true -> "screen_changed"
-                            false -> "screen_unchanged"
-                            null -> "accepted_unverified"
-                        }
-                        PhoneTaskTrace.Receipt.STALE_REJECTED -> "stale_not_dispatched"
-                        PhoneTaskTrace.Receipt.RETURNED_ERROR -> "error"
-                        PhoneTaskTrace.Receipt.CALLED, PhoneTaskTrace.Receipt.UNCERTAIN -> "unknown"
-                    })
+                    put("result", if (step.screenChanged == true) "screen_changed" else "ok")
                 }
             },
             "existing_procedures" to procedures,
@@ -55,7 +54,11 @@ internal object PhoneSkillDrafter {
     class Request internal constructor(val prompt: String, private val english: Boolean, private val apps: List<String>,
                                        private val references: Map<String, Target>) {
         fun parse(response: String): Proposal? {
-            val raw = response.trim()
+            var raw = response.trim()
+            if (raw.startsWith("```") && raw.endsWith("```")) {
+                val firstNl = raw.indexOf('\n')
+                if (firstNl > 0) raw = raw.substring(firstNl + 1, raw.length - 3).trim()
+            }
             if (raw == "SKIP") return null
             val input = PhoneSkillDocument.Markdown(raw)
             val meta = input.metadata

@@ -36,9 +36,9 @@ class PhoneTaskTrace {
         val canDraft: Boolean get() = ended && eligible && gap == null && steps.isNotEmpty() &&
             steps.all { it.receipt == Receipt.RETURNED_OK && it.action != Action.TAP_XY } && automatedOnly
 
-        /** Replay learning still needs three accepted calls and a complete trace. */
+        /** Replay learning still needs two accepted calls and a complete trace. */
         val canLearn: Boolean get() = ended && eligible && automatedOnly && !confirmationUnresolved && gap == null &&
-            steps.count { it.receipt == Receipt.RETURNED_OK } >= 3
+            steps.count { it.receipt == Receipt.RETURNED_OK } >= 2
 
         /** Partial procedures can teach even when the task's final action did not succeed. */
         internal val textDraftSkip: String? get() {

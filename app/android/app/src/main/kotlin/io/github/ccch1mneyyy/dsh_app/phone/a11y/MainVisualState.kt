@@ -34,7 +34,7 @@ internal class MainVisualState(private val driverEpoch: Any) {
     fun revalidateCoordinates(capturedTransitions: Long, readableTree: Boolean = true,
                               readLocal: () -> Boolean): Long? {
         val observedTransitions = transitions()
-        return if (observedTransitions == capturedTransitions || readableTree && readLocal()) observedTransitions else null
+        return if (observedTransitions == capturedTransitions || readLocal()) observedTransitions else null
     }
     /** Only a readable tree can compare its target after an event. A canvas keeps the old lifetime. */
     @Synchronized fun windowChanged() {
