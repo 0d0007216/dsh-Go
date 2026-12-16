@@ -277,7 +277,13 @@ class PhoneTaskSessions(
                 if (companionDomain?.closed == true || companionDomain == null && caller.sessionId in removedHostSessions)
                     return Admission(null, epoch, PhoneTasks.RUN_ENDED_MESSAGE, startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs)
                 if (key in endedRuns) return Admission(null, epoch, PhoneTasks.RUN_ENDED_MESSAGE, startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs)
-                if (entries[key]?.stopped == true) return Admission(null, epoch, PhoneTasks.STOPPED_MESSAGE, startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs)
+                if (entries[key]?.stopped == true) {
+                    val message = when (entries[key]?.tasks?.snapshot()?.stopSource) {
+                        PhoneTasks.StopSource.ENVIRONMENT, PhoneTasks.StopSource.SCREEN_OFF -> PhoneTasks.ENV_STOPPED_MESSAGE
+                        else -> PhoneTasks.STOPPED_MESSAGE
+                    }
+                    return Admission(null, epoch, message, startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs)
+                }
                 if (caller.sessionId in stoppedSessions && !recoverAmbientStop(key, ambientReady && readinessEpoch == epoch))
                     return Admission(null, epoch, PhoneTasks.STOPPED_MESSAGE, startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs)
                 if (!reserve(key)) return Admission(null, epoch, CAPACITY_MESSAGE, startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs)

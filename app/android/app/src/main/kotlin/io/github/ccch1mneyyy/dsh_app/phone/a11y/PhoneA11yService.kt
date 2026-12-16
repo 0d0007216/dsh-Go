@@ -100,8 +100,8 @@ class PhoneA11yService : AccessibilityService() {
         super.onServiceConnected()
         // Re-init can reuse this service object. Retire the old driver/handler before publishing
         // the new one; coordinate starts are on this same main queue and check exact publication.
-        instance?.takeIf { it !== this }?.teardown("无障碍连接已更换") // l10n:keep agent stop reason
-        if (driver != null) teardown("无障碍连接已更换") // l10n:keep agent stop reason
+        instance?.takeIf { it !== this }?.teardown("无障碍连接已更换", notifyStop = false) // l10n:keep agent stop reason
+        if (driver != null) teardown("无障碍连接已更换", notifyStop = false) // l10n:keep agent stop reason
         if (focusInputRetired) {
             if (Build.VERSION.SDK_INT >= 33) focusInputMethod?.reconnect()
             focusInputRetired = false
@@ -201,7 +201,7 @@ class PhoneA11yService : AccessibilityService() {
         }
     }
 
-    private fun teardown(reason: String) {
+    private fun teardown(reason: String, notifyStop: Boolean = true) {
         focusInputObservation.retire()
         focusInputRetired = true
         if (instance !== this && driver == null) return
@@ -212,7 +212,10 @@ class PhoneA11yService : AccessibilityService() {
         if (instance === this) instance = null
         invalidateOverlayWindowContext()
         try {
-            PhoneRegistry.controlListener?.onStopAllRequested(reason)
+            if (notifyStop) {
+                val stillEnabled = runCatching { isEnabled(applicationContext) }.getOrDefault(false)
+                PhoneRegistry.controlListener?.onAccessibilityTeardown(reason, stillEnabled)
+            }
         } finally {
             d?.abort()
             o?.destroy()

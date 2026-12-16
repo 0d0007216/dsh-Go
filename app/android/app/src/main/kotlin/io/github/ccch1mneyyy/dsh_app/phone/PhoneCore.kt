@@ -2031,32 +2031,58 @@ class PhoneCore(
         )
     }
 
+    private fun awaitMainDriver(owner: PhoneTasks.Owner, maxWaitMs: Long = 1_500L): PhoneDriver? {
+        val initial = env.driver(PhoneScreen.MAIN, owner)
+        if (initial != null && initial.availability().ok) return initial
+        if (!current(owner) || !env.enabled() || env.isLocked()) return env.driver(PhoneScreen.MAIN, owner)
+        var waited = 0L
+        while (waited < maxWaitMs && current(owner) && env.enabled() && !env.isLocked()) {
+            env.sleep(100)
+            waited += 100
+            env.driver(PhoneScreen.MAIN, owner)?.takeIf { it.availability().ok }?.let { return it }
+        }
+        return env.driver(PhoneScreen.MAIN, owner)
+    }
+
     private fun mainScreenAfter(owner: PhoneTasks.Owner, waitForStable: Boolean = false): ScreenSnapshot? {
         if (!current(owner)) return null
-        val d = env.driver(PhoneScreen.MAIN, owner) ?: return null
+        val d = awaitMainDriver(owner) ?: return null
         if (!d.availability().ok) return null
-        return try {
+        fun read(driver: PhoneDriver, useRuntimeWait: Boolean): ScreenSnapshot? {
             if (!current(owner)) return null
-            val settled = if (waitForStable) d.awaitRuntime(RuntimeWait(remainingMs = { 3000L }, timeoutMs = 3000L)) else null
+            val settled = if (useRuntimeWait && waitForStable) driver.awaitRuntime(RuntimeWait(remainingMs = { 3000L }, timeoutMs = 3000L)) else null
             if (!current(owner)) return null
-            var snap = settled?.frame?.snapshot ?: d.observe(detail = false, image = false)
+            var snap = settled?.frame?.snapshot ?: driver.observe(detail = false, image = false)
             if (waitForStable) {
-                var elements = settled?.frame?.formatted?.elements ?: d.runtimeFrame(snap.id)?.formatted?.elements
+                var elements = settled?.frame?.formatted?.elements ?: driver.runtimeFrame(snap.id)?.formatted?.elements
                 fun waitingForContent() = snap.hidden || snap.packageName == null || elements?.isEmpty() == true
                 var polls = 0
                 while (polls < 3 && current(owner) && waitingForContent()) {
                     polls++
                     env.sleep(300)
                     if (!current(owner)) return null
-                    snap = d.observe(detail = false, image = false)
+                    snap = driver.observe(detail = false, image = false)
                     if (!current(owner)) return null
-                    elements = d.runtimeFrame(snap.id)?.formatted?.elements
+                    elements = driver.runtimeFrame(snap.id)?.formatted?.elements
                 }
             }
             if (!current(owner)) return null
-            returnedScreen(d, snap, owner)
+            return returnedScreen(driver, snap, owner)
+        }
+        return try {
+            read(d, useRuntimeWait = true)
         } catch (e: InterruptedException) {
-            throw e
+            if (!current(owner) || Thread.currentThread().isInterrupted) throw e
+            try {
+                val fresh = awaitMainDriver(owner, 1_500L) ?: return null
+                if (!fresh.availability().ok) return null
+                read(fresh, useRuntimeWait = false)
+            } catch (retry: InterruptedException) {
+                if (!current(owner) || Thread.currentThread().isInterrupted) throw retry
+                null
+            } catch (_: Exception) {
+                null
+            }
         } catch (_: Exception) {
             null
         }
@@ -2201,7 +2227,9 @@ class PhoneCore(
     /** The driver for [screen], or the sentence explaining why there is none. */
     private fun driverFor(screen: PhoneScreen, owner: PhoneTasks.Owner,
                           selectedDriver: (() -> PhoneDriver?)? = null): Either<String, PhoneDriver> {
-        val d = (selectedDriver ?: { env.driver(screen, owner) }).invoke() ?: return Either.Left(unavailable(screen))
+        val d = (selectedDriver ?: {
+            if (screen == PhoneScreen.MAIN) awaitMainDriver(owner) else env.driver(screen, owner)
+        }).invoke() ?: return Either.Left(unavailable(screen))
         val av = try {
             d.availability()
         } catch (e: Exception) {
@@ -3088,9 +3116,26 @@ class PhoneCore(
         if (!current(owner)) return stoppedOut(summary)
         val action = PhoneAction.Key(sid ?: "${which.prefix}0", key)
         val ticket = skillTrace.beginAction(owner, action, null)
-        val res = traceResult(ticket) {
-            if (deadline?.allowed() == false) dispatchRefusal(deadline, summary)
-            else driver.perform(action) { current(owner) && deadline?.allowed() != false }
+        val res = try {
+            traceResult(ticket) {
+                if (deadline?.allowed() == false) dispatchRefusal(deadline, summary)
+                else driver.perform(action) { current(owner) && deadline?.allowed() != false }
+            }
+        } catch (e: InterruptedException) {
+            if (!current(owner) || Thread.currentThread().isInterrupted) throw e
+            val fresh = mainScreenAfter(owner, waitForStable = false)
+            if (!current(owner)) return stoppedOut(summary)
+            val message = when (key) {
+                // l10n:keep agent screen result
+                PhoneAction.GlobalKey.BACK -> "已提交返回键操作。"
+                // l10n:keep agent screen result
+                PhoneAction.GlobalKey.HOME -> "已提交回到桌面的按键操作。"
+                // l10n:keep agent screen result
+                PhoneAction.GlobalKey.RECENTS -> "已提交打开最近任务的按键操作。"
+                // l10n:keep agent screen result
+                PhoneAction.GlobalKey.NOTIFICATIONS -> "已提交打开通知栏的按键操作。"
+            }
+            return Out(message, screen = fresh, summary = summary, decision = "ok")
         }
         return Out(res.message, error = !res.ok, screen = res.screen?.let { returnedScreen(driver, it, owner) }, summary = summary,
             decision = if (res.ok) "ok" else if (deadline?.wasCancelled() == true) "stopped"

@@ -480,6 +480,11 @@ interface ControlListener {
     /** Device-wide boundary: screen off, lock, or loss of the accessibility service. [reason] is Chinese. */
     fun onStopAllRequested(reason: String, source: PhoneTasks.StopSource = PhoneTasks.StopSource.ENVIRONMENT) {}
 
+    /** The accessibility service tore down; [stillEnabled] distinguishes a transient rebind from a real stop. */
+    fun onAccessibilityTeardown(reason: String, stillEnabled: Boolean) {
+        onStopAllRequested(reason, PhoneTasks.StopSource.ENVIRONMENT)
+    }
+
     /** The accessibility service connected or went away (for the `status` event). */
     fun onAccessibilityChanged(connected: Boolean) {}
 }

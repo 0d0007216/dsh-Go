@@ -68,6 +68,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     @Volatile private var policiesCache: PhonePolicies = readPolicies()
     private val main = Handler(Looper.getMainLooper())
+    private val a11yRebindLock = Any()
+    private var pendingA11yStop: Runnable? = null
     private val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val ticker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "dsh-phone-status").apply { isDaemon = true } }
 
@@ -1435,7 +1437,35 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         sessions.stopAll(reason, source)
     }
 
+    override fun onAccessibilityTeardown(reason: String, stillEnabled: Boolean) {
+        synchronized(a11yRebindLock) {
+            pendingA11yStop?.let { main.removeCallbacks(it) }
+            pendingA11yStop = null
+            if (stillEnabled) {
+                val stop = object : Runnable {
+                    override fun run() {
+                        synchronized(a11yRebindLock) {
+                            if (pendingA11yStop === this) pendingA11yStop = null
+                        }
+                        if (!PhoneA11yService.isConnected()) {
+                            onStopAllRequested(reason, PhoneTasks.StopSource.ENVIRONMENT)
+                        }
+                    }
+                }
+                pendingA11yStop = stop
+                main.postDelayed(stop, A11Y_REBIND_GRACE_MS)
+            }
+        }
+        if (!stillEnabled) onStopAllRequested(reason, PhoneTasks.StopSource.ENVIRONMENT)
+    }
+
     override fun onAccessibilityChanged(connected: Boolean) {
+        if (connected) {
+            synchronized(a11yRebindLock) {
+                pendingA11yStop?.let { main.removeCallbacks(it) }
+                pendingA11yStop = null
+            }
+        }
         if (isEnabled()) {
             ticker.execute {
                 keep()
@@ -1553,6 +1583,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
         /** How long a call needing the main screen waits for 自动恢复无障碍 to bring it back. */
         private const val KEEPER_WAIT_MS = 3_000L
+        private const val A11Y_REBIND_GRACE_MS = 2_000L
 
         /** Installer packages of app stores; anything else (or none) counts as sideloaded. */
         private val STORES = setOf(

@@ -361,7 +361,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 // l10n:keep agent screen result
                 left < 900 -> text.append("\n提示：读屏用时过长，这次没有附截图。")
                 else -> {
-                    val window = if (cap.windows.size == 1) cap.windows[0] else null
+                    val window = cap.windows.firstOrNull { it.kind == WindowKind.APP && it.id == cap.visualWindowId } ?: cap.windows.singleOrNull()
                     val secrets = secretFieldBounds(cap.windows)
                     val shot = shooter.shoot(window, cap.screen, snap.screen.elements, secrets, minOf(left - 300, 3_000),
                         image = publicImage,
@@ -443,9 +443,14 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val left = deadline - SystemClock.uptimeMillis()
         if (left <= 0) return false
         val check = capture(minOf(CAPTURE_MS, left))
-        return try { SystemClock.uptimeMillis() < deadline && ocrAllowed(check, snap, gen) &&
-            observation(check).reusableCoordinates(snap.observation) }
-        finally { check.recycle() }
+        return try {
+            val obs = observation(check)
+            SystemClock.uptimeMillis() < deadline && ocrAllowed(check, snap, gen) &&
+                (obs.reusableCoordinates(snap.observation) ||
+                    (zeroItemImageRetainable(snap) && obs.packageName != null &&
+                        obs.packageName == snap.packageName && !obs.hasSecretFields &&
+                        obs.keyboardShown == snap.observation.keyboardShown))
+        } finally { check.recycle() }
     }
 
     private class FocusCandidate(
@@ -2208,7 +2213,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 previousPoorTree = observations.previousPoorTree, typed = navigation != null,
                 unfinishedMs = if (previousImage == null) 1_600 else 0)
         } catch (e: InterruptedException) {
-            if (deadlineWaitStopped(gen)) return ActionResult(ok, message)
+            if (deadlineWaitStopped(gen) ||
+                (!Thread.currentThread().isInterrupted && !published() &&
+                    PhoneA11yService.isEnabled(service.applicationContext))) {
+                return ActionResult(ok, message)
+            }
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "observation after an accepted action failed", e)

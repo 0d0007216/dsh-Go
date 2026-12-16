@@ -163,7 +163,9 @@ class PhoneTasks(
         var started = false
         val result: Begin
         synchronized(lock) {
-            if (expectedEpoch != null && expectedEpoch != admissionEpoch) return Begin.Refused(STOPPED_MESSAGE)
+            if (expectedEpoch != null && expectedEpoch != admissionEpoch) {
+                return Begin.Refused(if (stopSource == StopSource.USER || stopSource == null) STOPPED_MESSAGE else ENV_STOPPED_MESSAGE)
+            }
             val now = clock()
             if (now < stoppedUntil) {
                 if (stopSource == StopSource.USER) stoppedUntil = now + stopHoldMs
