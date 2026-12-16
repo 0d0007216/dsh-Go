@@ -113,10 +113,10 @@ class PhoneEngineExitTest {
 
         assertEquals("no page after the engine stopped", 1, scrolls.get())
         assertTrue(collected.get().isError)
-        assertTrue(collected.get().text.startsWith(PhoneTasks.STOPPED_MESSAGE))
+        assertTrue(collected.get().text.startsWith(PhoneTasks.ENV_STOPPED_MESSAGE))
         assertEquals("the old engine's queued call never ran", 0, notifications.get())
         assertTrue(notified.get().isError)
-        assertTrue(notified.get().text.startsWith(PhoneTasks.STOPPED_MESSAGE))
+        assertTrue(notified.get().text.startsWith(PhoneTasks.ENV_STOPPED_MESSAGE))
     }
 
     @Test fun aCallAfterTheEngineRestartsRunsOnTheSameWorker() {

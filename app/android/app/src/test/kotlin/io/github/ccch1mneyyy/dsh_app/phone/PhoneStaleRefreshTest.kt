@@ -157,7 +157,7 @@ class PhoneStaleRefreshTest {
             f.onObserve = { throw InterruptedException("cancel read") }
             val out = f.tap()
             assertTrue(out.isError)
-            assertTrue(out.text.startsWith(PhoneTasks.STOPPED_MESSAGE))
+            assertTrue(out.text.startsWith(PhoneTasks.ENV_STOPPED_MESSAGE))
             assertEquals(1, f.reads)
             assertEquals(1, f.writes)
         }

@@ -134,6 +134,8 @@ sealed interface PhoneAction {
         internal val requiresSearchSubmit: (() -> Boolean)? = null,
         /** Prepared input retains this snapshot's G1 target and may not restore a lost focus. */
         internal val requiresPreparedFocus: Boolean = false,
+        /** No numbered input element: operate on the currently focused editor (0-item / keyboard screens). */
+        val focusedInput: Boolean = false,
     ) : PhoneAction
 
     data class Scroll(override val screenId: String, val elementId: Int?, val direction: Direction) : PhoneAction
@@ -295,6 +297,9 @@ interface PhoneDriver {
      * (window, bounds, text); the bridge then refuses and re-observes.
      */
     fun target(screenId: String, elementId: Int): TargetInfo?
+
+    /** A direct `type` without id may use the focused editor only on 0-item or keyboard-visible screens. */
+    fun allowsFocusedType(screenId: String): Boolean = false
 
     /** A fresh target refusal may already contain its capture; do not read it a second time. */
     fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> =

@@ -304,6 +304,10 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
             current()
             return try { if (owns(screenId, recent = true, action = true)) driver.target(screenId, elementId) else null } finally { syncCurrentScope() }
         }
+        override fun allowsFocusedType(screenId: String): Boolean {
+            current()
+            return owns(screenId, recent = true) && driver.allowsFocusedType(screenId)
+        }
         override fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> =
             resolveOwnedTarget(screenId) { driver.resolveTarget(screenId, elementId) }
 

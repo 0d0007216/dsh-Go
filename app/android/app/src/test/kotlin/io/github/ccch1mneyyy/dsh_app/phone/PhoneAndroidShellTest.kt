@@ -167,15 +167,20 @@ class PhoneAndroidShellTest {
         }
     }
 
-    @Test fun taskAndAppWaiversAndAlwaysModeNeverSkipOrPersistShellConfirmation() {
+    @Test fun taskAndAppWaiversNeverSkipShellConfirmationAndAlwaysModeAutoApproves() {
         Fixture().use { f ->
             f.tasks.begin()
             f.tasks.waive()
             f.tasks.approve("example.app")
-            f.policies = PhonePolicies(confirmMode = ConfirmMode.ALWAYS)
+            f.policies = PhonePolicies(confirmMode = ConfirmMode.ASK)
             repeat(2) { assertFalse(f.call().isError) }
             assertEquals(2, f.asks.size)
             assertEquals(2, f.dispatches)
+            // 始终免确认 skips the shell confirmation card through Core's autoApprove.
+            f.policies = PhonePolicies(confirmMode = ConfirmMode.ALWAYS)
+            repeat(2) { assertFalse(f.call().isError) }
+            assertEquals(2, f.asks.size)
+            assertEquals(4, f.dispatches)
         }
     }
 

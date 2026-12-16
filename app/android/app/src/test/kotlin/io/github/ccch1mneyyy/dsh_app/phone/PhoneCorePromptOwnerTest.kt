@@ -1046,13 +1046,13 @@ class PhoneCorePromptOwnerTest {
         main.awaiting = { throw InterruptedException("settle interrupted") }
         val result = openApp()
         assertTrue(result.isError)
-        assertTrue(result.text.startsWith(PhoneTasks.STOPPED_MESSAGE))
+        assertTrue(result.text.startsWith(PhoneTasks.ENV_STOPPED_MESSAGE))
         assertTrue(result.text.contains("launched"))
         assertNull(result.image)
         assertEquals(1, launches)
         assertEquals(1, main.awaitCalls)
         assertEquals(0, main.reads)
-        assertEquals("stopped", core.log.last()!!.decision)
+        assertEquals("interrupted", core.log.last()!!.decision)
         assertTrue(core.log.last()!!.summary.contains("已尝试"))
     }
 
@@ -1067,7 +1067,7 @@ class PhoneCorePromptOwnerTest {
         val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
         boundMain = PhoneTaskObservations(tasks).bind(main, owner)
         main.awaiting = { throw InterruptedException("settle interrupted") }
-        assertStoppedSystemReceipt(openApp())
+        assertStoppedSystemReceipt(openApp(), userStopped = false)
     }
 
     @Test fun boundSystemReceiptDoesNotCarryAnEarlierScreenAfterStop() {
@@ -1084,16 +1084,17 @@ class PhoneCorePromptOwnerTest {
         assertFalse(result.text.contains("[1]"))
     }
 
-    private fun assertStoppedSystemReceipt(result: ToolOutput) {
+    private fun assertStoppedSystemReceipt(result: ToolOutput, userStopped: Boolean = true) {
         assertTrue(result.text, result.isError)
-        assertTrue(result.text, result.text.startsWith(PhoneTasks.STOPPED_MESSAGE))
+        assertTrue(result.text, result.text.startsWith(
+            if (userStopped) PhoneTasks.STOPPED_MESSAGE else PhoneTasks.ENV_STOPPED_MESSAGE))
         assertTrue(result.text, result.text.contains("launched"))
         assertNull(result.image)
         assertNull(result.openedPackage)
         assertEquals(1, launches)
         assertEquals(1, main.awaitCalls)
         assertEquals(0, main.reads)
-        assertEquals("stopped", core.log.last()!!.decision)
+        assertEquals(if (userStopped) "stopped" else "interrupted", core.log.last()!!.decision)
         assertTrue(core.log.last()!!.summary.contains("已尝试"))
         assertFalse(core.log.last()!!.summary.contains("launched"))
         val plan = checkNotNull(result.nativePlanResult)
@@ -1108,12 +1109,12 @@ class PhoneCorePromptOwnerTest {
         afterStart = { replace(); tasks.setApp("successor") }
         val result = openApp()
         assertTrue(result.isError)
-        assertTrue(result.text.startsWith(PhoneTasks.STOPPED_MESSAGE))
+        assertTrue(result.text.startsWith(PhoneTasks.ENV_STOPPED_MESSAGE))
         assertTrue(result.text.contains(launchResult.message))
         assertEquals("successor", tasks.snapshot().app)
         assertEquals(0, main.reads)
         assertEquals(1, launches)
-        assertEquals("stopped", core.log.last()!!.decision)
+        assertEquals("interrupted", core.log.last()!!.decision)
         assertTrue(core.log.last()!!.summary.contains("已尝试"))
         assertFalse(core.log.last()!!.summary.contains("private payload"))
     }
@@ -1361,7 +1362,7 @@ class PhoneCorePromptOwnerTest {
                 } finally { tasks.callEnded(successor) }
             }
             assertTrue(openUrl().isError)
-            assertEquals("stopped", core.log.last()!!.decision)
+            assertEquals("interrupted", core.log.last()!!.decision)
             assertEquals(0, launches + urls + intents)
             assertNull(startedPlan)
             assertTrue(tasks.isActive)

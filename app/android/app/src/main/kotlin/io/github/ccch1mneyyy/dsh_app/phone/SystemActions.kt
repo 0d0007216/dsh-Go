@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.Settings
@@ -69,6 +70,8 @@ class SystemActions(private val app: Context) : SystemApi {
     private val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val ids = AtomicInteger(4100)
     @Volatile private var appsCache: Pair<Long, List<AppEntry>>? = null
+    @Volatile private var clipboardCacheText: String? = null
+    @Volatile private var clipboardCacheAt: Long = 0L
 
     override fun apps(): List<AppEntry> {
         appsCache?.let { (at, list) -> if (System.currentTimeMillis() - at < 30_000) return list }
@@ -232,7 +235,8 @@ class SystemActions(private val app: Context) : SystemApi {
             is IntentSpec.Dial -> prepare(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(spec.number))),
                 AppStrings.get(app, R.string.phone_notice_dial))
             is IntentSpec.SmsDraft -> prepare(Intent(Intent.ACTION_SENDTO,
-                Uri.parse("smsto:" + (spec.number?.let { Uri.encode(it) } ?: ""))).putExtra("sms_body", spec.text),
+                Uri.parse("smsto:" + (spec.number?.let { Uri.encode(it) } ?: ""))).putExtra("sms_body", spec.text)
+                .apply { if (!spec.number.isNullOrBlank()) putExtra("address", spec.number) },
                 AppStrings.get(app, R.string.phone_notice_sms))
             is IntentSpec.Share -> {
                 val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, spec.text)
@@ -349,6 +353,10 @@ class SystemActions(private val app: Context) : SystemApi {
             cm.setPrimaryClip(ClipData.newPlainText("DSH", text))
             true
         } == true
+        if (ok) {
+            clipboardCacheText = text
+            clipboardCacheAt = SystemClock.elapsedRealtime()
+        }
         // l10n:keep agent tool result
         return if (ok) SysResult(true, "已写入剪贴板（${text.length} 字）。") else SysResult(false, "写剪贴板失败。")
     }
@@ -359,7 +367,11 @@ class SystemActions(private val app: Context) : SystemApi {
             val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString()
         }
-        if (text.isNullOrEmpty()) {
+        val cached = if (text.isNullOrEmpty() && !visible && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            clipboardCacheText?.takeIf { SystemClock.elapsedRealtime() - clipboardCacheAt in 0..600_000L }
+        } else null
+        val content = text?.takeIf { it.isNotEmpty() } ?: cached
+        if (content == null) {
             return if (visible || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 // l10n:keep agent tool result
                 SysResult(true, "剪贴板是空的。")
@@ -370,9 +382,9 @@ class SystemActions(private val app: Context) : SystemApi {
         }
         val limit = 20_000
         // Keep a complete surrogate pair out of the preview when it crosses the limit.
-        val end = if (text.length > limit && text[limit - 1].isHighSurrogate() && text[limit].isLowSurrogate()) limit - 1 else limit
+        val end = if (content.length > limit && content[limit - 1].isHighSurrogate() && content[limit].isLowSurrogate()) limit - 1 else limit
         // l10n:keep agent tool result
-        val shown = if (text.length > limit) text.take(end) + "\n…（后面还有 ${text.length - end} 字）" else text
+        val shown = if (content.length > limit) content.take(end) + "\n…（后面还有 ${content.length - end} 字）" else content
         // l10n:keep agent tool result
         return SysResult(true, "剪贴板内容：\n$shown")
     }

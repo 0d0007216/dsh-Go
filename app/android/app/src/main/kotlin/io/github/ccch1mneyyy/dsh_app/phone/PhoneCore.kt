@@ -495,8 +495,11 @@ class PhoneCore(
                 }
                 Out(text, error = true, summary = name, decision = "timeout")
             }
-            SerialWorker.Outcome.Interrupted -> if (Thread.currentThread().isInterrupted) callerInterruptedOut(name, owner)
-                else stoppedOut(name)
+            SerialWorker.Outcome.Interrupted -> when {
+                Thread.currentThread().isInterrupted -> callerInterruptedOut(name, owner)
+                tasks.snapshot().stopSource == PhoneTasks.StopSource.USER -> stoppedOut(name)
+                else -> Out(PhoneTasks.ENV_STOPPED_MESSAGE + "。", error = true, summary = name, decision = "interrupted")
+            }
             is SerialWorker.Outcome.Failed -> failedOut(name, outcome.error)
         }
         // A later owner check can reject delivery after the system already returned a receipt.
@@ -1702,7 +1705,8 @@ class PhoneCore(
         // Arbitrary system effects cannot become an implicitly verified UI replay route.
         skillTrace.markIncomplete(owner, PhoneTaskTrace.Gap.UNCERTAIN_RESULT)
         val result = PhoneAndroidShell.run(request, owner, tasks, scope, env.androidShell(),
-            env::enabled, env::isLocked, env::gate, ui)
+            env::enabled, env::isLocked, env::gate, ui,
+            autoApprove = { env.policies().confirmMode == ConfirmMode.ALWAYS })
         val successfulExit = when (val code = result["exitCode"]) {
             is Int -> code == 0
             is Long -> code == 0L
@@ -2015,13 +2019,17 @@ class PhoneCore(
     }
 
     /** A later stop does not retract the platform call or replace its attempted target. */
-    private fun stoppedAfterSystem(r: SysResult, summary: String): Out = Out(
-        PhoneTasks.STOPPED_MESSAGE + "。\n" + r.message, // l10n:keep agent tool result
-        error = true, app = r.appLabel,
-        summary = if (r.target != null) ui.get("phone_system_attempt_stopped", "%1\$s（已尝试；后续停止）", summary) // l10n:keep test default
-            else summary,
-        decision = "stopped",
-    )
+    private fun stoppedAfterSystem(r: SysResult, summary: String): Out {
+        val userStopped = tasks.snapshot().stopSource == PhoneTasks.StopSource.USER
+        val head = if (userStopped) PhoneTasks.STOPPED_MESSAGE else PhoneTasks.ENV_STOPPED_MESSAGE
+        return Out(
+            head + "。\n" + r.message, // l10n:keep agent tool result
+            error = true, app = r.appLabel,
+            summary = if (r.target != null) ui.get("phone_system_attempt_stopped", "%1\$s（已尝试；后续停止）", summary) // l10n:keep test default
+                else summary,
+            decision = if (userStopped) "stopped" else "interrupted",
+        )
+    }
 
     private fun mainScreenAfter(owner: PhoneTasks.Owner, waitForStable: Boolean = false): ScreenSnapshot? {
         if (!current(owner)) return null
@@ -2031,7 +2039,20 @@ class PhoneCore(
             if (!current(owner)) return null
             val settled = if (waitForStable) d.awaitRuntime(RuntimeWait(remainingMs = { 3000L }, timeoutMs = 3000L)) else null
             if (!current(owner)) return null
-            val snap = settled?.frame?.snapshot ?: d.observe(detail = false, image = false)
+            var snap = settled?.frame?.snapshot ?: d.observe(detail = false, image = false)
+            if (waitForStable) {
+                var elements = settled?.frame?.formatted?.elements ?: d.runtimeFrame(snap.id)?.formatted?.elements
+                fun waitingForContent() = snap.hidden || snap.packageName == null || elements?.isEmpty() == true
+                var polls = 0
+                while (polls < 3 && current(owner) && waitingForContent()) {
+                    polls++
+                    env.sleep(300)
+                    if (!current(owner)) return null
+                    snap = d.observe(detail = false, image = false)
+                    if (!current(owner)) return null
+                    elements = d.runtimeFrame(snap.id)?.formatted?.elements
+                }
+            }
             if (!current(owner)) return null
             returnedScreen(d, snap, owner)
         } catch (e: InterruptedException) {
@@ -2623,6 +2644,7 @@ class PhoneCore(
         var typed: String? = null
         var submit = false
         var point: Pair<Int, Int>? = null
+        var focusedFallback = false
         var summary: String
         when (name) {
             PhoneToolCatalog.TAP -> {
@@ -2634,15 +2656,20 @@ class PhoneCore(
                 summary = if (long) ui.get("phone_log_long_tap", "长按 %1\$s#%2\$d", sid.toString(), id) else ui.get("phone_log_tap", "点 %1\$s#%2\$d", sid.toString(), id) // l10n:keep test default
             }
             PhoneToolCatalog.TYPE -> {
+                val targetText = a.str("target_text")
+                focusedFallback = id == null && targetText == null
                 // l10n:keep agent tool result
-                id ?: return Out("type 需要 id（输入框编号）。", error = true)
+                if (id == null && !focusedFallback) return Out("type 需要 id（输入框编号）。", error = true)
                 // l10n:keep agent tool result
                 typed = a.text("text") ?: return Out("type 需要 text。", error = true)
                 submit = a.bool("submit") == true
-                requestedAction = PhoneAction.Type(sid, id, typed, submit, requiresPreparedFocus = requiresPreparedFocus)
+                requestedAction = PhoneAction.Type(sid, id ?: 0, typed!!, submit,
+                    requiresPreparedFocus = requiresPreparedFocus, focusedInput = focusedFallback)
                 requestedKind = WriteKind.TYPE
                 // Masked until the input is known not to be a password or code field.
-                summary = secretSummary(sid, id, submit)
+                summary = if (id != null) secretSummary(sid, id, submit)
+                    else ui.get("phone_log_type", "输入 %1\$s#%2\$d（%3\$d 字%4\$s）", sid, 0, typed!!.length,
+                        if (submit) ui.get("phone_log_submit", "，提交") else "") // l10n:keep test default
             }
             PhoneToolCatalog.SCROLL -> {
                 val dir = when (a.str("direction")?.lowercase()) {
@@ -2685,9 +2712,13 @@ class PhoneCore(
             is Either.Left -> return Out(d.value, error = true, summary = summary, decision = "unavailable")
             is Either.Right -> d.value
         }
+        if (focusedFallback && !driver.allowsFocusedType(sid)) {
+            // l10n:keep agent tool result
+            return Out("type 需要 id（输入框编号）。", error = true, summary = summary)
+        }
         if (env.isLocked()) return locked(summary)
         lastScreen = which
-        val elementTarget = if (id != null && requestedKind != WriteKind.TAP_XY) {
+        val elementTarget = if (id != null && !focusedFallback && requestedKind != WriteKind.TAP_XY) {
             val resolution = when {
                 initialTargetRefusal != null -> Either.Left(initialTargetRefusal.first)
                 requestedAction is PhoneAction.Scroll -> driver.resolveTarget(sid, id, requestedAction.direction)
@@ -2726,7 +2757,7 @@ class PhoneCore(
         var target = elementTarget ?: visual?.target
         var secret = kind == WriteKind.TYPE && SafetyRules.isSecretTarget(target)
         if (kind == WriteKind.TYPE && !secret) {
-            summary = ui.get("phone_log_type", "输入 %1\$s#%2\$d（%3\$d 字%4\$s）", sid, id!!, typed!!.length, if (submit) ui.get("phone_log_submit", "，提交") else "") // l10n:keep test default
+            summary = ui.get("phone_log_type", "输入 %1\$s#%2\$d（%3\$d 字%4\$s）", sid, id ?: 0, typed!!.length, if (submit) ui.get("phone_log_submit", "，提交") else "") // l10n:keep test default
         }
         // A coordinate target can explicitly identify an unknown window app.
         var pkg = if (action is PhoneAction.TapXY && target != null) target.packageName
@@ -2803,8 +2834,8 @@ class PhoneCore(
             app = appLabel ?: pkg
             if (kind == WriteKind.TYPE) {
                 secret = SafetyRules.isSecretTarget(actual)
-                summary = if (secret) secretSummary(sid, id!!, submit) else
-                    ui.get("phone_log_type", "输入 %1\$s#%2\$d（%3\$d 字%4\$s）", sid, id!!, typed!!.length,
+                summary = if (secret) secretSummary(sid, id ?: 0, submit) else
+                    ui.get("phone_log_type", "输入 %1\$s#%2\$d（%3\$d 字%4\$s）", sid, id ?: 0, typed!!.length,
                         if (submit) ui.get("phone_log_submit", "，提交") else "") // l10n:keep test default
             }
             skillTrace.updateTarget(ticket, owner, actual, pkg)

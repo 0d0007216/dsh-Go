@@ -49,7 +49,7 @@ object PhoneAndroidShell {
 
     fun run(request: Request, owner: PhoneTasks.Owner, tasks: PhoneTasks, scope: SerialWorker.Scope,
             executor: PhoneShellExecutor?, enabled: () -> Boolean, locked: () -> Boolean,
-            gate: () -> UserGate?, ui: PhoneUiText): Map<String, Any?> {
+            gate: () -> UserGate?, ui: PhoneUiText, autoApprove: () -> Boolean = { false }): Map<String, Any?> {
         fun live() = tasks.isCurrent(owner) && !tasks.isPaused && enabled() && !locked() &&
             !Thread.currentThread().isInterrupted
         // 通道未开启 / 锁屏 / 本轮已结束 refuse this one command; they never end the turn.
@@ -57,10 +57,10 @@ object PhoneAndroidShell {
         if (locked()) return failure("locked")
         if (!tasks.isCurrent(owner) || tasks.isPaused || Thread.currentThread().isInterrupted) return failure("stopped")
         if (executor == null) return failure("unsupported")
-        val result = executor.execute(owner.taskId, request.command, request.timeoutMs, ::live) { backend, uid ->
+        val confirm: (String, Int) -> Decision = { backend, uid ->
             if (!live()) Decision.STOP
             else if (!(backend == "adb" && uid == 2000 || backend == "shizuku" && uid in setOf(0, 2000))) Decision.DENY
-            else if (tasks.hasGrant(null, GRANT)) Decision.ALLOW_ONCE
+            else if (autoApprove() || tasks.hasGrant(null, GRANT)) Decision.ALLOW_ONCE
             else {
                 val prompt = ConfirmRequest(
                     ui.get("phone_shell_confirm",
@@ -72,6 +72,11 @@ object PhoneAndroidShell {
                 if (decision == Decision.ALLOW_APP_FOR_TASK) tasks.confirmIfCurrent(owner, grant = PhoneTasks.grantKey(null, GRANT))
                 if (live()) decision else Decision.STOP
             }
+        }
+        var result = executor.execute(owner.taskId, request.command, request.timeoutMs, ::live, confirm)
+        if (result["errorCode"] == "transportLost" && live()) {
+            try { Thread.sleep(250) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            if (live()) result = executor.execute(owner.taskId, request.command, request.timeoutMs, ::live, confirm)
         }
         return if (result["errorCode"] == "confirmationTimeout")
             result + ("message" to "用户未回应确认卡；命令没有执行。") else result // l10n:keep agent tool result

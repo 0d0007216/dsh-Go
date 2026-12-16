@@ -223,14 +223,19 @@ class PhoneCoordinateOnceTest {
                 repeat(2) { index ->
                     if (index > 0) f.read()
                     assertFalse("$which / $grant / $gesture", f.tap(gesture).isError)
-                    assertEquals(index + 1, f.asks.size)
                     assertEquals(index + 1, f.reads)
                     assertEquals(index + 1, f.actions)
-                    val request = f.asks.last()
-                    assertTrue(request.sentence.contains("读不到内容"))
-                    assertFalse(request.firstInApp)
-                    assertFalse(request.allowRound)
-                    assertNull(request.visualScope)
+                    if (grant == "always") {
+                        // 始终免确认 waives ordinary unreadable coordinates; no blocking card.
+                        assertTrue(f.asks.isEmpty())
+                    } else {
+                        assertEquals(index + 1, f.asks.size)
+                        val request = f.asks.last()
+                        assertTrue(request.sentence.contains("读不到内容"))
+                        assertFalse(request.firstInApp)
+                        assertFalse(request.allowRound)
+                        assertNull(request.visualScope)
+                    }
                 }
             }
         }
@@ -281,9 +286,14 @@ class PhoneCoordinateOnceTest {
             repeat(2) { index ->
                 f.read()
                 assertFalse(f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to f.id, "id" to 1)).isError)
-                assertEquals(index + 1, f.asks.size)
-                assertTrue(f.asks.last().sentence.contains("读不到内容"))
-                assertFalse(f.asks.last().allowRound)
+                if (label == "支付") {
+                    assertEquals(index + 1, f.asks.size)
+                    assertTrue(f.asks.last().sentence.contains("读不到内容"))
+                    assertFalse(f.asks.last().allowRound)
+                } else {
+                    // Ordinary unreadable OCR tap under 始终免确认 needs no blocking card.
+                    assertTrue(f.asks.isEmpty())
+                }
                 assertEquals(index + 1, f.actions)
             }
         }

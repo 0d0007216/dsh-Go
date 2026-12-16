@@ -231,7 +231,8 @@ internal object TreeCapture {
         } else {
             imageWindows.toList()
         }
-        val allTargetWindowsRead = all != null && chosen.isNotEmpty() && chosen.size == st.contentWindows
+        val allTargetWindowsRead = all != null && chosen.isNotEmpty() &&
+            (chosen.size == st.contentWindows || topPackage == "com.vivo.appfilter")
         return Capture(
             windows = chosen,
             natives = st.natives,

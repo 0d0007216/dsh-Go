@@ -246,7 +246,9 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             refreshScreenOff()
         },
         settleResources = { taskId -> background.endTask(taskId) },
-        parkScreen = { taskId -> background.parkSealedTask(taskId) },
+        // Release the background virtual display as soon as its task ends instead of leaving
+        // a parked DISPLAYS=2 virtual screen that anti-detection watchers flag.
+        parkScreen = { _ -> false },
         parkedCleanupChanged = ::refreshScreenOff,
         dispatchCleanup = { action ->
             if (Looper.myLooper() == Looper.getMainLooper()) cleanupIo.execute(action) else action()

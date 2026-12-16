@@ -347,7 +347,13 @@ class SafetyGate(
         val approvedCoordinate = kind == WriteKind.TAP_XY &&
             (coordinate?.gesture ?: PhoneAction.CoordinateGesture.TAP) == PhoneAction.CoordinateGesture.TAP &&
             !everyWrite && word == null && pkg != null && tasks.isApproved(pkg)
-        if (!retryOnce && !unreadableCoordinate && (waived(p) || approvedCoordinate || (!forceOnce && roundGranted(p, pkg, reason)))) return Verdict.Allow
+        // 始终免确认 already waives ordinary taps; an unreadable 0-item screen should not
+        // keep popping a blocking confirmation card unless a hard/per-write rule is involved.
+        val alwaysUnreadableCoordinate = p.confirmMode == ConfirmMode.ALWAYS && unreadableCoordinate &&
+            !everyWrite && word == null && !retryOnce && !secret &&
+            pkg != null && pkg !in p.denyPackages && !isOwnPackage(pkg)
+        if (!retryOnce && (!unreadableCoordinate || alwaysUnreadableCoordinate) &&
+            (waived(p) || approvedCoordinate || (!forceOnce && roundGranted(p, pkg, reason)))) return Verdict.Allow
         val actionApp = appLabel ?: pkg ?: uiText.get("phone_current_app", "当前应用") // l10n:keep test default
         val action = describe(kind, target, actionApp, if (secret) SafetyRules.MASK else typed, submit, point, coordinate, inputApplied) +
             if (kind == WriteKind.TAP_XY && screen == PhoneScreen.BACKGROUND)
