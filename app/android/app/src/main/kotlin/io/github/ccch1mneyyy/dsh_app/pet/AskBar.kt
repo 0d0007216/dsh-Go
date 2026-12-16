@@ -186,8 +186,25 @@ internal class AskBarView(
         setTextColor(palette.onTonal)
         background = GradientDrawable().apply { cornerRadius = context.dp(14f).toFloat(); setColor(palette.tonal) }
     }
+    private val keepPill = pill("发后收起") { toggleKeepOpen() }.apply {
+        visibility = if (companion) GONE else VISIBLE
+    }
+    private val closePill = pill("×") { listener.onClose() }
+    var keepOpenAfterSend: Boolean = false
+        private set
+
+    private fun toggleKeepOpen() {
+        keepOpenAfterSend = !keepOpenAfterSend
+        keepPill.text = if (keepOpenAfterSend) "保持对话" else "发后收起"
+        keepPill.setTextColor(if (keepOpenAfterSend) palette.onTonal else palette.muted)
+        keepPill.background = if (keepOpenAfterSend) {
+            GradientDrawable().apply { cornerRadius = context.dp(14f).toFloat(); setColor(palette.tonal) }
+        } else {
+            null
+        }
+    }
+
     val input: EditText = object : EditText(context) {
-        // Back with the keyboard up closes the bar at once, as phone control's input does.
         override fun onKeyPreIme(keyCode: Int, event: KeyEvent?): Boolean {
             if (keyCode == KeyEvent.KEYCODE_BACK && event?.action == KeyEvent.ACTION_UP) {
                 listener.onClose()
@@ -196,25 +213,19 @@ internal class AskBarView(
             return super.onKeyPreIme(keyCode, event)
         }
     }.apply {
-        textSize = 15f
+        textSize = 14.5f
         setTextColor(palette.ink)
         setHintTextColor(palette.muted)
         hint = AppStrings.get(context, if (companion) R.string.pet_companion_hint else R.string.pet_ask_hint)
-        background = GradientDrawable().apply { cornerRadius = context.dp(20f).toFloat(); setColor(palette.field) }
-        minHeight = context.dp(40f)
-        setPadding(context.dp(14f), context.dp(9f), context.dp(14f), context.dp(9f))
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        maxLines = 4
+        background = GradientDrawable().apply { cornerRadius = context.dp(18f).toFloat(); setColor(palette.field) }
+        minHeight = context.dp(38f)
+        setPadding(context.dp(12f), context.dp(8f), context.dp(12f), context.dp(8f))
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        maxLines = 3
+        isFocusable = false
+        isFocusableInTouchMode = false
+        if (Build.VERSION.SDK_INT >= 21) showSoftInputOnFocus = false
         filters = arrayOf(InputFilter.LengthFilter(MAX_TEXT))
-        setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_SEND) {
-                send()
-                true
-            } else {
-                false
-            }
-        }
     }
     private val mic = key(R.drawable.ic_pet_mic, AppStrings.get(context, R.string.pet_ask_hold_to_talk))
     private val sendKey = key(R.drawable.ic_pet_send, AppStrings.get(context, R.string.pet_ask_send)).apply {
@@ -225,6 +236,28 @@ internal class AskBarView(
         setTextColor(palette.muted)
         visibility = GONE
     }
+    private val silentKeyboard = SilentKeyboardView(context, palette, object : SilentKeyboardView.KeyListener {
+        override fun onCommitText(text: String) {
+            val e = input.text ?: return
+            e.append(text)
+            input.setSelection(e.length)
+        }
+
+        override fun onBackspace() {
+            val e = input.text ?: return
+            if (e.isNotEmpty()) {
+                e.delete(e.length - 1, e.length)
+            }
+        }
+
+        override fun onClearAll() {
+            input.setText("")
+        }
+
+        override fun onSend() {
+            send()
+        }
+    })
 
     /** Her conversation, newest at the bottom: her chat only. */
     private val log = LinearLayout(context).apply { orientation = VERTICAL }
@@ -262,17 +295,20 @@ internal class AskBarView(
         background = card
         val head = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(target, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(switch, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(8f) })
-        head.addView(room, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(8f) })
+        head.addView(keepPill, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(4f) })
+        head.addView(switch, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(4f) })
+        head.addView(room, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(4f) })
+        head.addView(closePill, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(2f) })
         addView(head, LayoutParams(LayoutParams.MATCH_PARENT, context.dp(if (companion) 32f else 28f)))
-        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(8f) })
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(6f) })
         val row = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.BOTTOM }
         row.addView(input, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        val size = context.dp(40f)
-        row.addView(mic, LayoutParams(size, size).apply { marginStart = context.dp(8f) })
-        row.addView(sendKey, LayoutParams(size, size).apply { marginStart = context.dp(8f) })
-        addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(if (companion) 10f else 6f) })
-        addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(6f) })
+        val size = context.dp(38f)
+        row.addView(mic, LayoutParams(size, size).apply { marginStart = context.dp(6f) })
+        row.addView(sendKey, LayoutParams(size, size).apply { marginStart = context.dp(6f) })
+        addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(6f) })
+        addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(4f) })
+        addView(silentKeyboard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -313,9 +349,9 @@ internal class AskBarView(
         refreshKeys()
     }
 
-    /** Her conversation is at most this tall, and within [logLimit]. */
+    /** Conversation preview cap above the built-in silent keyboard. */
     private fun logCap(): Int =
-        minOf(context.dp(320f), (resources.displayMetrics.heightPixels * 0.32f).toInt(), logLimit ?: Int.MAX_VALUE)
+        minOf(context.dp(170f), (resources.displayMetrics.heightPixels * 0.20f).toInt(), logLimit ?: Int.MAX_VALUE)
 
     /**
      * How tall her conversation may be while the keyboard leaves only so much room above it: it
@@ -347,7 +383,8 @@ internal class AskBarView(
         scaleType = ImageView.ScaleType.CENTER
         contentDescription = label
         isClickable = true
-        isFocusable = true
+        isFocusable = false
+        isFocusableInTouchMode = false
     }
 
     /** The target's line, and the switch: [on] when 「新对话」 is chosen. */
@@ -531,6 +568,7 @@ internal class AskBarView(
     }
 
     private fun send() {
+        silentKeyboard.flushRawPinyin()
         val text = input.text?.toString() ?: return
         if (canSend(text, blocked, busy, listening)) listener.onSend(text.trim())
     }

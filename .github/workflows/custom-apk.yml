@@ -57,7 +57,23 @@ jobs:
             (cd android && gradle wrapper --gradle-version "$GRADLE_VERSION")
           fi
 
+      - name: Cache persistent custom debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: dsh-custom-debug-keystore-v1
+
+      - name: Cache arm64 runtime and tawcroot outputs
+        id: cache-runtime
+        uses: actions/cache@v4
+        with:
+          path: |
+            runtime/out
+            runtime/out-tawcroot
+          key: dsh-runtime-arm64-${{ hashFiles('runtime/**') }}
+
       - name: Build arm64 runtime bundle
+        if: steps.cache-runtime.outputs.cache-hit != 'true'
         run: bash runtime/build-runtime.sh arm64-v8a
 
       - name: Build arm64 release APK (silent notification-only build)

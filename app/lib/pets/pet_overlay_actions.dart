@@ -66,6 +66,8 @@ class PetOverlayActions {
   _AskOffer? _offer;
   int _next = 0;
   bool _sending = false;
+  HostRef? _pinnedHost;
+  String? _pinnedSessionId;
 
   bool _current(_AskOffer offer) =>
       ref.mounted &&
@@ -151,13 +153,34 @@ class PetOverlayActions {
     final generation = connection?.client.mux.generation;
     final pet = ref.read(petStateProvider).target;
     final sessions = ref.read(sessionsProvider).value ?? const <SessionSummary>[];
-    final session = pet?.host == host
-        ? sessions.where((s) => s.sessionId == pet!.sessionId && !s.running && s.agentAvailable).firstOrNull
-        : null;
+    SessionSummary? findAvailable(String? id) =>
+        id == null ? null : sessions.where((s) => s.sessionId == id && s.agentAvailable).firstOrNull;
+    final selectedId = ref.read(currentSessionProvider);
+    final session =
+        (_pinnedHost == host ? findAvailable(_pinnedSessionId) : null) ??
+        findAvailable(selectedId) ??
+        (pet?.host == host ? findAvailable(pet!.sessionId) : null) ??
+        sessions.where((s) => s.agentAvailable).firstOrNull;
+    if (session != null) {
+      _pinnedHost = host;
+      _pinnedSessionId = session.sessionId;
+    }
     final offer = _AskOffer(++_next, host, connection, generation, session?.sessionId);
     _offer = offer;
     final voice = await _voice();
     final label = snippet(connection?.label ?? hostLabel(host.kind, host.name), max: 40)!;
+    final recent = <Map<String, Object?>>[];
+    if (session != null) {
+      final chatState = ref.read(chatProvider(session.sessionId));
+      for (final item in chatState.items) {
+        if (item is UserChatItem && item.text.trim().isNotEmpty) {
+          recent.add({'role': 'user', 'text': item.text.trim()});
+        } else if (item is AssistantChatItem && item.text.trim().isNotEmpty) {
+          recent.add({'role': 'assistant', 'text': item.text.trim()});
+        }
+      }
+    }
+    final recentTail = recent.length > 10 ? recent.sublist(recent.length - 10) : recent;
     return {
       'offer': offer.id,
       'fresh': {'host': host.encode(), 'line': '${appL10n.commonNewChat} · $label'},
@@ -167,6 +190,7 @@ class PetOverlayActions {
           'sessionId': session.sessionId,
           'line': '${snippet(session.title, max: 20) ?? appL10n.commonUntitledChat} · $label',
         },
+      if (recentTail.isNotEmpty) 'recent': recentTail,
       if (connection == null || generation == null) 'problem': appL10n.commonEngineUnreachable,
       'voice': ref.read(localConnectionProvider).value?.client.mux.generation == null
           ? 'off'
@@ -201,12 +225,15 @@ class PetOverlayActions {
         return problem(appL10n.commonEngineUnreachable);
       }
       final state = ref.read(chatProvider(id));
-      if (state.running || state.openApproval != null || state.questions.isNotEmpty) {
+      if (state.openApproval != null || state.questions.isNotEmpty) {
         return problem(appL10n.petActionBusy);
       }
+      _pinnedHost = offer.host;
+      _pinnedSessionId = id;
+      ref.read(currentSessionProvider.notifier).select(id);
       final target = PetTarget(offer.host, id);
       ref.read(petAskedProvider.notifier).add(target);
-      final sent = await chat.send(text);
+      final sent = await chat.send(text, mode: state.running ? SendMode.steer : SendMode.now);
       if (!ref.mounted) return problem(appL10n.petActionSendFailed);
       if (!sent) {
         ref.read(petAskedProvider.notifier).take(target);

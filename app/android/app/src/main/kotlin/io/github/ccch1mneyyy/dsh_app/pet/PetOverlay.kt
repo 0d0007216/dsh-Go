@@ -2242,17 +2242,16 @@ internal object PetOverlay {
         // Her float's window is just what she draws, so the bar sits right beside her; the pixel
         // pet's keeps clear of every frame it may play.
         val pet = if (pv.companionGeometry != null) body else ScreenRect(at.x + pv.reach.left, body.top, at.x + pv.reach.right, body.bottom)
-        val w = AskPlace.width(pet, dock.side, area, gap, margin, ctx.dp(ASK_MIN_DP), ctx.dp(ASK_MAX_DP))
-        // The card is placed; its window is the card and the shadow round it.
+        val w = (area.screenW - area.left - area.right - 2 * margin).coerceAtMost(ctx.dp(440f))
+        // The card is placed near the bottom at full comfortable width for the built-in silent keyboard.
         val s = view.shadePx
         val (_, h) = view.measureFor(w + 2 * s)
-        val pos = AskPlace.beside(pet, dock.side, w, h - 2 * s, area, gap, margin)
-        // The one window that takes focus, and only while it is open: the keyboard needs it.
+        val posX = ((area.screenW - w) / 2).coerceIn(EdgeSnap.minX(area, margin), EdgeSnap.maxX(area, w, margin))
+        val posY = (area.screenH - area.bottom - margin - (h - 2 * s)).coerceAtLeast(EdgeSnap.minY(area, margin))
+        // Keep FLAG_NOT_FOCUSABLE so foreground apps NEVER receive onWindowFocusChanged(false) or IME insets.
         val params = baseParams(w + 2 * s, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH).apply {
-            flags = flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-            x = pos.x - s
-            y = pos.y - s
+            x = posX - s
+            y = posY - s
         }
         try {
             val manager = wm ?: return
@@ -2272,8 +2271,6 @@ internal object PetOverlay {
             view.alpha = 0f
             view.animate().alpha(1f).setDuration(150).setInterpolator(easing).start()
         }
-        view.input.requestFocus()
-        view.post { if (askView === view) view.context.getSystemService(InputMethodManager::class.java)?.showSoftInput(view.input, 0) }
         evaluate()
         val request = ++askRequest
         callDart(if (companion) "companionAskTarget" else "askTarget", mapOf("fresh" to fresh)) { raw ->
@@ -2282,7 +2279,7 @@ internal object PetOverlay {
             askTarget = AskTarget.fromMap(raw) ?: AskTarget(null, null, null, AskTarget.VOICE_OFF)
             showTarget(view)
             val recent = askTarget?.recent.orEmpty()
-            if (companion && recent.isNotEmpty()) {
+            if (recent.isNotEmpty()) {
                 view.setRecent(recent, fade = animationsOn())
                 growAsk(view, pet)
             }
@@ -2303,10 +2300,9 @@ internal object PetOverlay {
         val (_, h) = view.measureFor(p.width)
         if (h == before) return
         askH = h
-        val pos = AskPlace.beside(pet, dock.side, p.width - 2 * s, h - 2 * s, area, ctx.dp(8f), margin)
-        val lifted = p.y != askY
-        askY = pos.y - s
-        p.y = if (lifted) (p.y - (h - before)).coerceAtLeast(EdgeSnap.minY(area, margin) - s) else askY
+        val posY = (area.screenH - area.bottom - margin - (h - 2 * s)).coerceAtLeast(EdgeSnap.minY(area, margin))
+        askY = posY - s
+        p.y = askY
         update(view, p)
     }
 
@@ -2429,11 +2425,19 @@ internal object PetOverlay {
                         askView?.input?.setText("")
                         prefs.edit().remove("ask_draft").apply()
                     }
-                    if (current && companion) {
-                        // Her chat stays: the words go in at once, her answer follows into it.
+                    if (current && (companion || view.keepOpenAfterSend)) {
                         view.setStatus(null)
                         view.userLine(text)
+                        askFresh = false
                         askPet?.let { growAsk(view, it) }
+                        if (!companion) {
+                            val nextReq = ++askRequest
+                            callDart("askTarget", mapOf("fresh" to false)) { tRaw ->
+                                if (nextReq != askRequest || askView !== view) return@callDart
+                                askTarget = AskTarget.fromMap(tRaw) ?: askTarget
+                                showTarget(view)
+                            }
+                        }
                     } else if (current && completion.cleared) {
                         removeAsk()
                     }
