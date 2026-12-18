@@ -6,9 +6,8 @@ internal enum class BackgroundDisplayPurpose {
 
     fun flags(resolve: (String) -> Int): Int {
         val common = listOf("PUBLIC", "OWN_CONTENT_ONLY", "SUPPORTS_TOUCH", "TRUSTED", "OWN_FOCUS",
-            "STEAL_TOP_FOCUS_DISABLED").fold(0) { bits, name -> bits or resolve(name) }
-        if (this == TASK) return common
-        val maintenance = common or resolve("DESTROY_CONTENT_ON_REMOVAL")
-        return if (this == INPUT_PROBE) maintenance or resolve("PRESENTATION") else maintenance
+            "STEAL_TOP_FOCUS_DISABLED", "DESTROY_CONTENT_ON_REMOVAL").fold(0) { bits, name -> bits or resolve(name) }
+        if (this == TASK || this == TARGET_SELF_CHECK) return common
+        return common or resolve("PRESENTATION")
     }
 }

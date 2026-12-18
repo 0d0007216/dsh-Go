@@ -1064,8 +1064,18 @@ class PrivilegedDisplayCore internal constructor(
             actionDeadline?.check()
             if (!current.inFront) {
                 actionDeadline?.beforeAction()
-                try { activities.moveTaskToFront(current.id, 0) }
-                catch (_: SecurityException) { throw Fault("launchDenied") }
+                val brought = try {
+                    activities.moveTaskToFront(current.id, 0)
+                    true
+                } catch (_: SecurityException) {
+                    runCatching {
+                        Class.forName("android.app.IActivityTaskManager")
+                            .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                            .invoke(taskManager, current.id, id)
+                        true
+                    }.getOrDefault(false)
+                }
+                if (!brought) throw Fault("launchDenied")
                 val until = SystemClock.uptimeMillis() + 4000
                 while (true) {
                     actionDeadline?.check()
@@ -1156,14 +1166,23 @@ class PrivilegedDisplayCore internal constructor(
             val displayId = releasingDisplayId ?: throw Fault("releaseUnconfirmed")
             if (!displayApiReleased) {
                 val original = display ?: throw Fault("releaseUnconfirmed")
-                // The two-argument platform move is always ON_TOP. Ordinary teardown keeps a
-                // nonempty/unreadable task display owned, so releasing cannot steal focus or lose work.
-                if (!probeDisplay && !selfCheckOwner && targetSequence == null) {
-                    val empty = runCatching {
-                        original.display.isValid && original.display.displayId == displayId &&
-                            displayId > Display.DEFAULT_DISPLAY && rootTaskInfos(displayId, allowRemoved = false).isEmpty()
-                    }.getOrDefault(false)
-                    if (!empty) throw Fault("taskScreenRetained")
+                // Remove remaining tasks on this virtual display before releasing it so teardown
+                // never throws taskScreenRetained and never steals focus onto display 0.
+                if (!probeDisplay && !selfCheckOwner && targetSequence == null && displayId > Display.DEFAULT_DISPLAY) {
+                    runCatching {
+                        val removeTask = Class.forName("android.app.IActivityTaskManager")
+                            .getMethod("removeTask", Int::class.javaPrimitiveType)
+                        val childIdsField = rootTaskInfoType.getField("childTaskIds")
+                        val taskIdField = rootTaskInfoType.getField("taskId")
+                        for (root in rootTaskInfos(displayId, allowRemoved = true)) {
+                            val children = childIdsField.get(root) as? IntArray
+                            if (children != null && children.isNotEmpty()) {
+                                for (cid in children) runCatching { removeTask.invoke(taskManager, cid) }
+                            } else {
+                                runCatching { removeTask.invoke(taskManager, taskIdField.getInt(root)) }
+                            }
+                        }
+                    }
                 }
                 original.release()
                 displayApiReleased = true

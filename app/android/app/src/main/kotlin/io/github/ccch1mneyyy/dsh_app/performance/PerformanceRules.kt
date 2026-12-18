@@ -132,7 +132,7 @@ object PerformanceRules {
             })
         }
         if (!containsKey("UV_THREADPOOL_SIZE")) {
-            put("UV_THREADPOOL_SIZE", manifestDefaults["UV_THREADPOOL_SIZE"] ?: threadPool(p.availableProcessors, light).toString())
+            put("UV_THREADPOOL_SIZE", threadPool(p.availableProcessors, light).toString())
         }
     }
 

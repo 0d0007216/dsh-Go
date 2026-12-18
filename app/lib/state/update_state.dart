@@ -393,12 +393,18 @@ class AppUpdateController extends Notifier<AppUpdateState> {
     }
     final current = AppVersion.tryParse(app?.versionName)?.withBuild(app?.versionCode) ?? state.current;
     final flavor = ApkFlavor.fromName(ref.read(updateFlavorNameProvider)) ?? ApkFlavor.fromAbi(app?.abi);
+    final updatesDisabled = ref.read(updateSourcesProvider).metadataEndpoints().isEmpty;
     ReleaseInfo? cached;
-    try {
-      final raw = prefs.getString(_latestKey);
-      if (raw != null) cached = parseUpdateManifest(jsonDecode(raw));
-    } catch (_) {}
-    final latest = cached != null && cached.version.isNewerThan(current) ? cached : null;
+    if (!updatesDisabled) {
+      try {
+        final raw = prefs.getString(_latestKey);
+        if (raw != null) cached = parseUpdateManifest(jsonDecode(raw));
+      } catch (_) {}
+    } else {
+      unawaited(prefs.remove(_skippedKey));
+      unawaited(prefs.setBool(_autoKey, false));
+    }
+    final latest = !updatesDisabled && cached != null && cached.version.isNewerThan(current) ? cached : null;
     if (latest == null) {
       // Updated (or nothing pending): drop the offer and any leftover APK.
       unawaited(prefs.remove(_latestKey));
@@ -410,10 +416,10 @@ class AppUpdateController extends Notifier<AppUpdateState> {
     state = state.copyWith(
       loaded: true,
       installable: installable,
-      autoCheck: prefs.getBool(_autoKey) ?? false,
+      autoCheck: updatesDisabled ? false : (prefs.getBool(_autoKey) ?? false),
       current: current,
       flavor: flavor,
-      skippedVersion: () => prefs.getString(_skippedKey),
+      skippedVersion: () => updatesDisabled ? null : prefs.getString(_skippedKey),
       lastCheckedAt: ms(_checkedKey) == null ? null : DateTime.fromMillisecondsSinceEpoch(ms(_checkedKey)!),
       latest: () => latest,
       check: latest != null ? UpdateCheckPhase.available : UpdateCheckPhase.idle,
@@ -558,12 +564,18 @@ class AppUpdateController extends Notifier<AppUpdateState> {
     }
     if (!ref.mounted) return;
     _prefs = prefs;
+    final updatesDisabled = ref.read(updateSourcesProvider).metadataEndpoints().isEmpty;
     ReleaseInfo? cached;
-    try {
-      final raw = prefs.getString(_latestKey);
-      if (raw != null) cached = parseUpdateManifest(jsonDecode(raw));
-    } catch (_) {}
-    final latest = cached != null && cached.version.isNewerThan(current) ? cached : null;
+    if (!updatesDisabled) {
+      try {
+        final raw = prefs.getString(_latestKey);
+        if (raw != null) cached = parseUpdateManifest(jsonDecode(raw));
+      } catch (_) {}
+    } else {
+      unawaited(prefs.remove(_skippedKey));
+      unawaited(prefs.setBool(_autoKey, false));
+    }
+    final latest = !updatesDisabled && cached != null && cached.version.isNewerThan(current) ? cached : null;
     if (latest == null) unawaited(prefs.remove(_latestKey));
     final checked = prefs.getInt(_checkedKey);
     state = state.copyWith(
@@ -571,8 +583,8 @@ class AppUpdateController extends Notifier<AppUpdateState> {
       installable: false,
       noticeOnly: true,
       current: current,
-      autoCheck: prefs.getBool(_autoKey) ?? false,
-      skippedVersion: () => prefs.getString(_skippedKey),
+      autoCheck: updatesDisabled ? false : (prefs.getBool(_autoKey) ?? false),
+      skippedVersion: () => updatesDisabled ? null : prefs.getString(_skippedKey),
       lastCheckedAt: checked == null ? null : DateTime.fromMillisecondsSinceEpoch(checked),
       latest: () => latest,
       check: latest != null ? UpdateCheckPhase.available : UpdateCheckPhase.idle,
@@ -758,8 +770,9 @@ class AppUpdateController extends Notifier<AppUpdateState> {
   }
 
   Future<void> setAutoCheck(bool value) async {
-    state = state.copyWith(autoCheck: value);
-    await _prefs?.setBool(_autoKey, value);
+    final effective = ref.read(updateSourcesProvider).metadataEndpoints().isEmpty ? false : value;
+    state = state.copyWith(autoCheck: effective);
+    await _prefs?.setBool(_autoKey, effective);
   }
 
   /// 「跳过这个版本」: no automatic prompt until a newer one appears.

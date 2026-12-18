@@ -12,6 +12,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.PhoneAppIdentity
 import io.github.ccch1mneyyy.dsh_app.phone.VisualBounds
 import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
 import io.github.ccch1mneyyy.dsh_app.R
+import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.content.Intent
 import android.content.ClipData
@@ -988,7 +989,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val previous = latest?.observation
             if (cancelled(gen)) throw InterruptedException()
             if (!deadline.permits()) return ActionResult(false, ACTION_DEADLINE, deadlineReached = true)
-            try { service.startActivity(intent) } catch (e: Exception) {
+            try {
+                val opts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle()
+                else null
+                service.startActivity(intent, opts)
+            } catch (e: Exception) {
                 // l10n:keep agent screen result
                 return ActionResult(false, "打开「$name」失败：${e.message ?: e.javaClass.simpleName}")
             }
