@@ -31,7 +31,7 @@ object Json {
         return v
     }
 
-    fun write(value: Any?): String = StringBuilder().also { write(it, value) }.toString()
+    fun write(value: Any?): String = StringBuilder(256).also { write(it, value) }.toString()
 
     private fun write(out: StringBuilder, value: Any?) {
         when (value) {
@@ -80,17 +80,25 @@ object Json {
 
     private fun quote(out: StringBuilder, s: String) {
         out.append('"')
-        for (c in s) {
-            when {
-                c == '"' -> out.append("\\\"")
-                c == '\\' -> out.append("\\\\")
-                c == '\n' -> out.append("\\n")
-                c == '\r' -> out.append("\\r")
-                c == '\t' -> out.append("\\t")
-                c < ' ' || c == ' ' || c == ' ' -> out.append(String.format(java.util.Locale.ROOT, "\\u%04x", c.code))
-                else -> out.append(c)
+        var start = 0
+        for (i in s.indices) {
+            val c = s[i]
+            val escape = when {
+                c == '"' -> "\\\""
+                c == '\\' -> "\\\\"
+                c == '\n' -> "\\n"
+                c == '\r' -> "\\r"
+                c == '\t' -> "\\t"
+                c < ' ' || c == '\u2028' || c == '\u2029' -> String.format(java.util.Locale.ROOT, "\\u%04x", c.code)
+                else -> null
+            }
+            if (escape != null) {
+                if (i > start) out.append(s, start, i)
+                out.append(escape)
+                start = i + 1
             }
         }
+        if (start < s.length) out.append(s, start, s.length)
         out.append('"')
     }
 

@@ -6,6 +6,7 @@ import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillCatalogFrames
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
@@ -188,12 +189,14 @@ class PhoneBridge(
                 runCatching { sock.close() }
                 continue
             }
+            runCatching { sock.tcpNoDelay = true }
             serve(sock, sock.getInputStream(), sock.getOutputStream(), token) { ms -> runCatching { sock.soTimeout = ms } }
         }
     }
 
     private fun serve(sock: Closeable, raw: InputStream, output: OutputStream, token: String, timeout: (Int) -> Unit) {
         val input = java.io.BufferedInputStream(raw)
+        val buffered = BufferedOutputStream(output)
         // Admission and stop's socket sweep share one launch boundary.
         val admitted = synchronized(this) {
             if (!current(token) || !slots.tryAcquire()) false
@@ -219,8 +222,9 @@ class PhoneBridge(
                 val lock = Object()
                 fun send(line: String) {
                     synchronized(lock) {
-                        output.write((line + "\n").toByteArray(Charsets.UTF_8))
-                        output.flush()
+                        buffered.write(line.toByteArray(Charsets.UTF_8))
+                        buffered.write('\n'.code)
+                        buffered.flush()
                     }
                 }
                 val notify = { if (current(token)) send("""{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}""") }

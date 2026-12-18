@@ -34,10 +34,10 @@ import io.github.ccch1mneyyy.dsh_app.theme.ThemeAccent
 /**
  * The live activity: one ongoing notification (channel [CHANNEL], id [ID]) while DSH works, waits
  * on the person or drives the phone, asking Android 16 to promote it to a Live Update: the status
- * bar chip, the top of the shade, the lock screen. HyperOS 3.1+, ColorOS 16 and MagicOS 10 draw
- * promoted notifications in their islands; HyperOS's focus template rides along where SystemUI
- * takes it ([XiaomiFocus]). vivo's 原子岛 and Samsung's Now Bar take allowlisted apps only (on
- * OriginOS 6 the extras are stripped from anyone else's notification), so nothing here aims at them.
+ * bar chip, the top of the shade, the lock screen. HyperOS 3.1+, ColorOS 16, MagicOS 10 and vivo's
+ * Android 17 island draw promoted notifications; HyperOS's focus template rides along where SystemUI
+ * takes it ([XiaomiFocus]). Samsung's Now Bar takes allowlisted apps only (and on OriginOS 6 the
+ * extras are stripped from anyone else's notification), so nothing here aims at them.
  *
  * Posted only where it is more than one more ongoing notification: promotion allowed for this app
  * (`canPostPromotedNotifications`, Android 16 QPR1+), or HyperOS taking the focus template.
@@ -73,8 +73,8 @@ object LiveActivity {
     private const val PORTRAIT_DP = 64
     private const val ISLAND_TTL_MS = 60_000L
 
-    /** Where SystemUI draws promoted notifications in an island: HyperOS 3.1+, ColorOS 16 (OPPO, OnePlus, realme), MagicOS 10. */
-    private val ISLAND_VENDORS = setOf(VendorSettings.XIAOMI, VendorSettings.OPPO, VendorSettings.HONOR)
+    /** Where SystemUI draws promoted notifications in an island: HyperOS 3.1+, ColorOS 16 (OPPO, OnePlus, realme), MagicOS 10, vivo Android 17+. */
+    private val ISLAND_VENDORS = setOf(VendorSettings.XIAOMI, VendorSettings.OPPO, VendorSettings.HONOR, VendorSettings.VIVO)
 
     private val handler: Handler by lazy { Handler(HandlerThread("dsh-live").apply { start() }.looper) }
 

@@ -224,8 +224,7 @@ class UsageStatsController extends Notifier<UsageStatsState> {
 
     void syncUsageTimer() {
       if (!_v4Platform) return;
-      final localEngineRunning = ref.read(localRuntimeProvider).status.phase == RuntimePhase.running;
-      if (ref.read(appForegroundProvider) || localEngineRunning) {
+      if (ref.read(appForegroundProvider)) {
         _usageTimer ??= Timer.periodic(const Duration(minutes: 1), (_) => syncLocal());
       } else {
         stopUsageTimer();

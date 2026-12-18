@@ -101,21 +101,27 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
         // Single-window capture on Android 14+ can return black on hardware video SurfaceViews (e.g. Douyin).
         // Fall back to full-display capture within the remaining budget before giving up.
         val firstBmp = raw.bitmap
-        if (useWindow && !raw.secure && (firstBmp == null || looksBlack(firstBmp))) {
-            val left = deadline - SystemClock.uptimeMillis()
-            if (left > 400) {
-                val fallback = try {
-                    hiddenOverlayWindowIds = overlay.hideForCaptureWithReceipt() ?: emptySet()
-                    capture(left) { cb -> service.takeScreenshot(Display.DEFAULT_DISPLAY, callbackExecutor, cb) }
-                } finally { overlay.hideForCapture(false) }
-                val fb = fallback.bitmap
-                if (!fallback.secure && fb != null && !looksBlack(fb)) {
-                    firstBmp?.recycle()
-                    raw = fallback
-                    usedDisplayFallback = true
-                } else {
-                    fb?.recycle()
+        var confirmedNotBlack = false
+        if (useWindow && !raw.secure) {
+            if (firstBmp == null || looksBlack(firstBmp)) {
+                val left = deadline - SystemClock.uptimeMillis()
+                if (left > 400) {
+                    val fallback = try {
+                        hiddenOverlayWindowIds = overlay.hideForCaptureWithReceipt() ?: emptySet()
+                        capture(left) { cb -> service.takeScreenshot(Display.DEFAULT_DISPLAY, callbackExecutor, cb) }
+                    } finally { overlay.hideForCapture(false) }
+                    val fb = fallback.bitmap
+                    if (!fallback.secure && fb != null && !looksBlack(fb)) {
+                        firstBmp?.recycle()
+                        raw = fallback
+                        usedDisplayFallback = true
+                        confirmedNotBlack = true
+                    } else {
+                        fb?.recycle()
+                    }
                 }
+            } else {
+                confirmedNotBlack = true
             }
         }
         val capturedWindow = useWindow && !usedDisplayFallback
@@ -125,7 +131,7 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
         val bitmap = raw.bitmap ?: return Shot(null, null, null, false, raw.error ?: "截图失败")
         try {
             // l10n:keep agent screenshot result
-            if (looksBlack(bitmap)) return Shot(null, null, null, false, "截图全黑，无法判断原因；可继续使用文字")
+            if (!confirmedNotBlack && looksBlack(bitmap)) return Shot(null, null, null, false, "截图全黑，无法判断原因；可继续使用文字")
             val grid = frameWanted?.let { CompanionScreenChange.grid(bitmap) }
             if (grid != null && !frameWanted!!(grid)) return Shot(null, null, null, false, null,
                 raw.takenAtMillis, rawWidth = bitmap.width, rawHeight = bitmap.height,
@@ -162,20 +168,21 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
                 capturedWindowId = if (capturedWindow) window!!.id else null,
                 hiddenOverlayWindowIds = hiddenOverlayWindowIds, luminanceGrid = grid)
             var scaled = if (factor < 1f) Bitmap.createScaledBitmap(bitmap, w, h, true) else bitmap
-            if (scaled === bitmap || !scaled.isMutable) {
+            val needsDraw = marks.isNotEmpty() || secrets.isNotEmpty() || redactions.redactedBounds.isNotEmpty()
+            if (needsDraw && (scaled === bitmap || !scaled.isMutable)) {
                 val mutable = scaled.copy(Bitmap.Config.ARGB_8888, true)
                 if (scaled !== bitmap) scaled.recycle()
                 scaled = mutable
             }
             try {
-                draw(scaled, marks, secrets, origin, sx, sy, redactions.redactedBounds)
-                val out = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                if (needsDraw) draw(scaled, marks, secrets, origin, sx, sy, redactions.redactedBounds)
+                val out = ByteArrayOutputStream(64 * 1024)
+                scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)
                 return Shot(out.toByteArray(), "image/jpeg", geometry, false, null, takenAt,
                     observation, localText, bitmap.width, bitmap.height, viewport,
                     capturedWindowId = if (capturedWindow) window!!.id else null,
                     hiddenOverlayWindowIds = hiddenOverlayWindowIds, luminanceGrid = grid)
-            } finally { scaled.recycle() }
+            } finally { if (scaled !== bitmap) scaled.recycle() }
         } finally { bitmap.recycle() }
     }
 

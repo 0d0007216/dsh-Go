@@ -113,7 +113,7 @@ class BackgroundControl private constructor(context: Context) {
     @Volatile private var viewport = BackgroundPolicy.Viewport.parse(
         runCatching { viewportPrefs.getString("preset", "portrait") }.getOrNull()) ?: BackgroundPolicy.Viewport.PORTRAIT
     private val parallelPrefs = app.getSharedPreferences("phone-background-parallelism", Context.MODE_PRIVATE)
-    @Volatile private var parallelLimit = parallelPrefs.getInt("limit", 1)
+    @Volatile private var parallelLimit = parallelPrefs.getInt("limit", 3)
     @Volatile private var selectionChange: Any? = null
     private val keepPrefs = app.getSharedPreferences("phone-privileged-keep", Context.MODE_PRIVATE)
     private val keep = PrivilegedKeepState(keepPrefs.getString("keptMode", "off") ?: "off",

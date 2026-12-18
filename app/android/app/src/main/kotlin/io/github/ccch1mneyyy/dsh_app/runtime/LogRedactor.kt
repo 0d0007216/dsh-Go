@@ -93,8 +93,11 @@ class LogRedactor {
             RegexOption.IGNORE_CASE,
         )
 
-        /** Full disk/diagnostics masking; the live log keeps its separate token-only rule. */
-        fun redact(raw: String): String {
+        /**
+         * Full disk/diagnostics masking; the live log keeps its separate token-only rule.
+         * [tokenRedacted] means the caller already ran [CrashClassifier.redact] on this same line.
+         */
+        fun redact(raw: String, tokenRedacted: Boolean = false): String {
             var text = ANSI.replace(raw, "")
             if (text.length > MAX_LINE_LENGTH) {
                 text = text.split('\n').joinToString("\n") { line ->
@@ -126,7 +129,7 @@ class LogRedactor {
                 }
                 text = out.append(text, at, text.length).toString()
             }
-            text = CrashClassifier.redact(text)
+            if (!tokenRedacted) text = CrashClassifier.redact(text)
             text = AUTH.replace(text) { "${it.groupValues[1]} $MARK" }
             return assignments(text)
         }

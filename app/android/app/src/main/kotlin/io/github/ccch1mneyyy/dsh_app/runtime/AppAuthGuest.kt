@@ -92,7 +92,8 @@ object AppAuthGuest {
 
     /** Sibling temp file renamed over [target]; only a regular file is compared (never a link or FIFO). */
     private fun writeIfChanged(target: File, bytes: ByteArray) {
-        if (Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS) && target.readBytes().contentEquals(bytes)) return
+        if (Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            target.length() == bytes.size.toLong() && target.readBytes().contentEquals(bytes)) return
         val tmp = File(target.parentFile, ".${target.name}.dsh-app-${System.nanoTime()}.tmp")
         try {
             tmp.writeBytes(bytes)

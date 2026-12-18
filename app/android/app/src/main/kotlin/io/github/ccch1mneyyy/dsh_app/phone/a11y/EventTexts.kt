@@ -39,6 +39,7 @@ internal class EventTextStore<E : Any, K : Any>(private val windowOf: (E) -> Int
     private val lock = Any()
     // One drain -> resolve -> commit at a time, so no reader sees a half-applied batch.
     private val resolving = Any()
+    @Volatile private var hasEntries = false
     private var seq = 0L
     private val pending = ArrayDeque<Pending<E>>()
     /** Window -> newest event lost to the buffer limit; texts older than it may be outdated. */
@@ -57,23 +58,31 @@ internal class EventTextStore<E : Any, K : Any>(private val windowOf: (E) -> Int
             known.values.removeAll { it.window == window }
             lostAt[window] = lost.seq
         }
+        hasEntries = pending.isNotEmpty() || known.isNotEmpty()
     }
 
-    fun text(key: K, window: Int): String? = synchronized(resolving) {
-        val mine = synchronized(lock) {
-            val out = pending.filter { windowOf(it.event) == window }
-            if (out.isNotEmpty()) pending.removeAll { windowOf(it.event) == window }
-            out
-        }
-        // Oldest first, so the newest text of each source wins.
-        for (p in mine) {
-            val source = sourceOf(p.event) ?: continue
+    fun text(key: K, window: Int): String? {
+        if (!hasEntries) return null
+        return synchronized(resolving) {
+            val mine = synchronized(lock) {
+                val out = pending.filter { windowOf(it.event) == window }
+                if (out.isNotEmpty()) pending.removeAll { windowOf(it.event) == window }
+                out
+            }
+            // Oldest first, so the newest text of each source wins.
+            for (p in mine) {
+                val source = sourceOf(p.event) ?: continue
+                synchronized(lock) {
+                    // A newer event of this window was dropped while this one resolved.
+                    if (p.seq > (lostAt[window] ?: 0L)) known[source] = Known(window, p.text)
+                }
+            }
             synchronized(lock) {
-                // A newer event of this window was dropped while this one resolved.
-                if (p.seq > (lostAt[window] ?: 0L)) known[source] = Known(window, p.text)
+                val value = known[key]?.text
+                if (pending.isEmpty() && known.isEmpty()) hasEntries = false
+                value
             }
         }
-        synchronized(lock) { known[key]?.text }
     }
 
     private companion object {

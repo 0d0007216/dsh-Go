@@ -29,11 +29,11 @@ class KeeperPlanTest {
     @Test fun missingAddsImmediatelyButRepeatedLossBacksOff() {
         val p = plan()
         assertEquals(KeeperPlan.Step.ADD, p.next(true, true, null, false, 0))
-        assertEquals(KeeperPlan.Step.NONE, p.next(true, true, null, false, 4_999))
-        assertEquals(KeeperPlan.Step.ADD, p.next(true, true, null, false, 5_000))
-        assertEquals(KeeperPlan.Step.NONE, p.next(true, true, null, false, 14_999))
-        assertEquals(KeeperPlan.Step.ADD, p.next(true, true, null, false, 15_000))
-        assertEquals(600_000L, KeeperPlan.backoff(Int.MAX_VALUE))
+        assertEquals(KeeperPlan.Step.NONE, p.next(true, true, null, false, 399))
+        assertEquals(KeeperPlan.Step.ADD, p.next(true, true, null, false, 400))
+        assertEquals(KeeperPlan.Step.NONE, p.next(true, true, null, false, 1_199))
+        assertEquals(KeeperPlan.Step.ADD, p.next(true, true, null, false, 1_200))
+        assertEquals(51_200L, KeeperPlan.backoff(Int.MAX_VALUE))
     }
 
     @Test fun listedServiceGetsTimeToBindBeforeCycling() {
@@ -59,8 +59,8 @@ class KeeperPlanTest {
             assertEquals(KeeperPlan.Step.ADD, p.next(true, true, null, false, now))
             now += KeeperPlan.backoff(it + 1)
         }
-        p.next(true, true, me, true, now - 590_000)
-        p.next(true, true, me, true, now - 520_000)
-        assertEquals(KeeperPlan.Step.ADD, p.next(true, true, null, false, now - 519_999))
+        p.next(true, true, me, true, now - 10_000)
+        p.next(true, true, me, true, now - 7_000)
+        assertEquals(KeeperPlan.Step.ADD, p.next(true, true, null, false, now - 6_999))
     }
 }

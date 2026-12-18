@@ -1475,7 +1475,7 @@ class BackgroundDisplay internal constructor(
             SystemClock::uptimeMillis, Thread::sleep, { !allowed() },
             read = { readRuntimeResponse(pixels = pixels, allowPending = scope.request.condition != null) },
             condition = scope.request.condition?.let { condition -> { reply -> condition(frame(reply)) } },
-            firstMs = action?.firstMs ?: 250L,
+            firstMs = action?.firstMs ?: 130L,
             ready = { frame(it).complete && frame(it).formatted.hidden == 0 },
             same = { a, b -> BackgroundRuntime.same(privateRuntimeFrame(a), frame(b)) },
             changed = { reply -> BackgroundRuntime.changed(action?.before, frame(reply)) },

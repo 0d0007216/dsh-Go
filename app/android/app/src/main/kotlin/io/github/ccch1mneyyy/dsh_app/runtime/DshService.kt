@@ -207,17 +207,20 @@ class DshService : Service() {
     }
 
     private fun logBackgroundPolicy(controller: RuntimeController) {
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val line = runCatching {
-            NetworkAccess.policyLine(
-                batteryExempt = pm.isIgnoringBatteryOptimizations(packageName),
-                dataSaverStatus = cm.restrictBackgroundStatus,
-                notifications = nm.areNotificationsEnabled(),
-            )
-        }.getOrNull() ?: return
-        controller.note(line)
+        val app = applicationContext
+        Thread({
+            val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val line = runCatching {
+                NetworkAccess.policyLine(
+                    batteryExempt = pm.isIgnoringBatteryOptimizations(app.packageName),
+                    dataSaverStatus = cm.restrictBackgroundStatus,
+                    notifications = nm.areNotificationsEnabled(),
+                )
+            }.getOrNull()
+            if (line != null) controller.note(line)
+        }, "dsh-bg-policy").apply { isDaemon = true }.start()
     }
 
     internal fun syncWakeLock() {
@@ -361,6 +364,7 @@ class DshService : Service() {
         private val notificationMain = Handler(Looper.getMainLooper())
         @Volatile private var running = false
         @Volatile private var activeService: DshService? = null
+        @Volatile private var channelCreated = false
 
         /**
          * A line about the voice model download (texts come from Dart, in the app's language): shown
@@ -405,7 +409,7 @@ class DshService : Service() {
         }
 
         private fun ensureChannel(context: Context) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            if (channelCreated || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, AppStrings.get(context, R.string.service_channel), NotificationManager.IMPORTANCE_LOW).apply {
@@ -413,6 +417,7 @@ class DshService : Service() {
                     setShowBadge(false)
                 },
             )
+            channelCreated = true
         }
 
         private fun buildNotification(context: Context, controller: RuntimeController): Notification {

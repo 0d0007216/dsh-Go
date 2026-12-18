@@ -71,7 +71,8 @@ class RuntimeLogs(
     /** Live entries retain the token-only mask; only the disk copy uses full diagnostics rules. */
     fun accept(line: String, stream: String, storageLine: String = line) {
         val liveLine = CrashClassifier.redact(line)
-        val diskLine = LogRedactor.redact(storageLine)
+        val diskLine = if (storageLine == line) LogRedactor.redact(liveLine, tokenRedacted = true)
+            else LogRedactor.redact(storageLine)
         synchronized(guard) {
             add(liveLine, stream, diskLine = diskLine)
             schedule(BATCH_MS)

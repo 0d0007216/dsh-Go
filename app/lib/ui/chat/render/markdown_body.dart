@@ -707,12 +707,15 @@ class _MarkdownBodyState extends State<MarkdownBody> {
   @override
   void didUpdateWidget(MarkdownBody oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // Only the effective streaming mode changes preparation options; flipping
+    // `streaming` while `reveal` stays on keeps the same prepared source.
+    final effectiveStreaming = widget.streaming && !widget.reveal;
+    final oldEffectiveStreaming = oldWidget.streaming && !oldWidget.reveal;
     final modeChanged =
-        oldWidget.streaming != widget.streaming ||
-        oldWidget.reveal != widget.reveal ||
+        oldEffectiveStreaming != effectiveStreaming ||
         oldWidget.repairBareViews != widget.repairBareViews;
     if (modeChanged) _preparation = null;
-    if (oldWidget.text != widget.text || modeChanged) {
+    if (oldWidget.text != widget.text || modeChanged || oldWidget.reveal != widget.reveal) {
       _source = _prepare();
     }
     _blocked = _blocked || _wantsBlocks();

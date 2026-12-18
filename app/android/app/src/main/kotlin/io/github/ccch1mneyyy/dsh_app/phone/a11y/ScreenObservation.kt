@@ -168,10 +168,10 @@ internal class ActionObservations(
 
 /** Existing per-page allowances, including the extra window after a repeated page. */
 internal class CollectionWaitPolicy(repeatedPage: Boolean) {
-    private val loadingMs = if (repeatedPage) 800L else 0L
-    val firstMs = 1_200L + loadingMs
-    val quietMs = 350L + loadingMs
-    val timeoutMs = 3_000L + loadingMs
+    private val loadingMs = if (repeatedPage) 450L else 0L
+    val firstMs = 650L + loadingMs
+    val quietMs = 180L + loadingMs
+    val timeoutMs = 1_800L + loadingMs
     // Two equal rows may still be a loading placeholder. Keep the existing page window.
     val allowEarlyStable = false
 }

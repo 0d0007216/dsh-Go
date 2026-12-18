@@ -1073,7 +1073,7 @@ class PrivilegedDisplayCore internal constructor(
                     if (shown?.id != current.id || shown.token != current.token) throw Fault("launchUnconfirmed")
                     if (shown.inFront) break
                     if (SystemClock.uptimeMillis() >= until) throw Fault("launchUnconfirmed")
-                    sleepChecked(120)
+                    sleepChecked(25)
                 }
             }
             return
@@ -1114,7 +1114,7 @@ class PrivilegedDisplayCore internal constructor(
                 val placement = taskRows()?.let { TargetIdentity.placement(pkg, display.display.displayId, it) }
                 throw Fault(if (placement == TargetIdentity.Placement.OTHER_DISPLAY) "targetLeftDisplay" else "launchUnconfirmed")
             }
-            sleepChecked(120)
+            sleepChecked(25)
         }
     }
 
@@ -1538,7 +1538,7 @@ class PrivilegedDisplayCore internal constructor(
 
     /** Null means only absent/black frames; other capture failures remain distinguishable. */
     private fun capture(localVisual: Boolean = false, targetFrame: TargetFrameCheck? = null): CaptureResult? {
-        val ir = lock.withLock {
+        fun allocateReader(): ImageReader = lock.withLock {
             if (pendingReader != null || readerAllocationUncertain) throw Fault("releasePending")
             val vd = display ?: throw Fault("displayMissing")
             readerAllocationUncertain = true
@@ -1556,33 +1556,66 @@ class PrivilegedDisplayCore internal constructor(
                 if (pendingReader != null || readerAllocationUncertain) preview.observationUnavailable("captureFailed")
             }
         }
+        val existingReader = lock.withLock {
+            if (pendingReader != null || readerAllocationUncertain) throw Fault("releasePending")
+            if (display == null) throw Fault("displayMissing")
+            reader?.takeIf { it.width == width && it.height == height }
+        }
+        var reused = existingReader != null
+        var ir: ImageReader = existingReader ?: allocateReader()
         try {
             val deadline = SystemClock.uptimeMillis() + BackgroundFrameReadiness.CAPTURE_TIMEOUT_MS
+            // A reused reader may still hold frames from the previous capture; only a new frame counts.
+            // If the virtual display is static and emits no new frame within 150ms, rebind a fresh reader
+            // so SurfaceFlinger pushes the current static frame instead of stalling until CAPTURE_TIMEOUT_MS.
+            var rebound = false
+            val rebindAt = if (reused) SystemClock.uptimeMillis() + 150L else Long.MAX_VALUE
+            if (reused) {
+                while (true) {
+                    val stale = ir.acquireLatestImage() ?: break
+                    stale.close()
+                }
+            }
             for (attempt in 0..1) {
                 if (released.get() || Thread.currentThread().isInterrupted) throw Fault("cancelled")
                 if (attempt > 0 && SystemClock.uptimeMillis() >= deadline) return null
                 var image = ir.acquireLatestImage()
                 while (image == null) {
-                    val remaining = deadline - SystemClock.uptimeMillis()
+                    val now = SystemClock.uptimeMillis()
+                    if (reused && !rebound && now >= rebindAt && now < deadline) {
+                        ir = allocateReader()
+                        rebound = true
+                        reused = false
+                        image = ir.acquireLatestImage()
+                        continue
+                    }
+                    val remaining = deadline - now
                     if (remaining <= 0) return null
-                    sleepChecked(minOf(40L, remaining))
+                    sleepChecked(minOf(12L, remaining))
                     image = ir.acquireLatestImage()
                 }
                 val capturedAt = SystemClock.uptimeMillis()
                 try {
                     val plane = image.planes.singleOrNull() ?: throw Fault("screenshotFailed")
                     if (plane.pixelStride != 4 || plane.rowStride < width * 4) throw Fault("screenshotFailed")
-                    val pixels = ByteBuffer.allocate(width * height * 4)
-                    val src = plane.buffer.duplicate()
-                    for (row in 0 until height) {
-                        val start = row * plane.rowStride
-                        src.limit(start + width * 4); src.position(start)
-                        pixels.put(src)
-                    }
-                    pixels.flip()
+                    val wantRaw = preview.acceptsCandidate()
                     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     try {
-                        bitmap.copyPixelsFromBuffer(pixels)
+                        var pixels: ByteBuffer? = null
+                        if (plane.rowStride == width * 4 && !wantRaw) {
+                            bitmap.copyPixelsFromBuffer(plane.buffer.duplicate().apply { rewind() })
+                        } else {
+                            val buffer = ByteBuffer.allocate(width * height * 4)
+                            val src = plane.buffer.duplicate()
+                            for (row in 0 until height) {
+                                val start = row * plane.rowStride
+                                src.limit(start + width * 4); src.position(start)
+                                buffer.put(src)
+                            }
+                            buffer.flip()
+                            bitmap.copyPixelsFromBuffer(buffer)
+                            if (wantRaw) pixels = buffer
+                        }
                         val remaining = deadline - SystemClock.uptimeMillis()
                         when (BackgroundFrameReadiness.next(isMostlyBlack(bitmap), attempt, remaining)) {
                             BackgroundFrameReadiness.Next.NOT_READY -> return null
@@ -1594,8 +1627,8 @@ class PrivilegedDisplayCore internal constructor(
                                 }
                                 // Reuse the already-copied RGBA buffer only for an active local preview.
                                 // No JPEG decode round-trip: both preview sources compare identical pixels.
-                                val raw = if (preview.acceptsCandidate())
-                                    BackgroundPreviewState.RawFrame(width, height, pixels.array()) else null
+                                val raw = if (wantRaw)
+                                    BackgroundPreviewState.RawFrame(width, height, checkNotNull(pixels).array()) else null
                                 // Sampling cannot turn an existing successful capture/action into a failure.
                                 val local = if (localVisual) try {
                                     val frame = VisualFrame.capture(width, height) { y, row ->
@@ -2293,7 +2326,7 @@ class PrivilegedDisplayCore internal constructor(
                 .takeIf { Bundles.marshal(it).size <= BackgroundTree.DETAIL_PARCEL_BYTES }
         }, publish = { before = it })
         response.putBundle(Proto.COORDINATE_BEFORE, before)
-        sleepChecked(250)
+        waitAfterAction(request)
         observeAfterAction(pkg, request, response, coordinatePost = observed)
     }
 

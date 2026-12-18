@@ -985,6 +985,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val gen = abortGen
             beforeRuntimeDispatch()?.let { return it }
             val before = clock.count
+            val previous = latest?.observation
             if (cancelled(gen)) throw InterruptedException()
             if (!deadline.permits()) return ActionResult(false, ACTION_DEADLINE, deadlineReached = true)
             try { service.startActivity(intent) } catch (e: Exception) {
@@ -1009,7 +1010,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 val cap = if (front == packageName) {
                     frontCapture.recycle()
                     try {
-                        waitCapture(clock.count, null, gen, 800, 400, unfinishedMs = 1_600)
+                        waitCapture(before, previous, gen, 350, 150, unfinishedMs = 700)
                     } catch (e: InterruptedException) {
                         if (deadlineWaitStopped(gen)) return ActionResult(true, "已打开「$name」。") // l10n:keep
                         throw e
@@ -1619,7 +1620,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 if (!committed) return after(before, latest, gen,
                     "输入未获系统确认，输入、焦点或点击可能已产生部分效果；请先核对新屏幕，不要重复输入。",
                     ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
-                clock.pause(120) { cancelled(gen) || !allowed() }
+                clock.pause(50) { cancelled(gen) || !allowed() }
                 if (cancelled(gen)) throw InterruptedException()
                 var message = "已向当前焦点输入框输入文字。"
                 if (a.submit) {
@@ -2210,9 +2211,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (dispatchDeadline?.blocked == true) return ActionResult(ok, message, deadlineReached = true)
         val observations = ActionObservations(previous?.observation, beforeDispatch)
         val cap = try {
-            waitCapture(before, observations.waitBaseline, gen, 1_500, 300,
+            waitCapture(before, observations.waitBaseline, gen, 650, 140,
                 previousPoorTree = observations.previousPoorTree, typed = navigation != null,
-                unfinishedMs = if (previousImage == null) 1_600 else 0)
+                unfinishedMs = if (previousImage == null) 700 else 0)
         } catch (e: InterruptedException) {
             if (deadlineWaitStopped(gen) ||
                 (!Thread.currentThread().isInterrupted && !published() &&
@@ -2489,7 +2490,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val match = readBackMatch(got, expected, ignoreSpaces)
             if (match == ReadBackMatch.SAME || match == ReadBackMatch.FORMATTED ||
                 SystemClock.uptimeMillis() > deadline || cancelled(gen)) return got
-            clock.pause(100) { cancelled(gen) }
+            clock.pause(40) { cancelled(gen) }
         }
     }
 
@@ -2503,7 +2504,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val deadline = SystemClock.uptimeMillis() + 8_000
         while (overlay.editing) {
             if (SystemClock.uptimeMillis() > deadline) return false
-            clock.pause(150)
+            clock.pause(60)
         }
         return true
     }

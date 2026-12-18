@@ -359,8 +359,8 @@ class DshProcess(
                 if (node != null) signalOwned(node, OsConstants.SIGTERM)
                 else if ((direct || tawc) && p.isAlive) p.destroy() // loader/preload may fail before writing its pid file
                 if (!waitExit(p, 5000) && proot != null) signalOwned(proot, OsConstants.SIGQUIT)
-                // Tawcroot needs no extra QUIT grace; retain PRoot and Direct's existing wait.
-                if (!tawc) waitExit(p, 2000)
+                // Only PRoot gets the extra grace after SIGQUIT; Direct and tawcroot need none.
+                if (proot != null) waitExit(p, 2000)
             } finally {
                 try {
                     if (p.isAlive) p.destroyForcibly()
@@ -374,10 +374,10 @@ class DshProcess(
         }
     }
 
-    private fun waitExit(p: Process, millis: Long): Boolean {
-        val deadline = System.nanoTime() + millis * 1_000_000L
-        while (p.isAlive && System.nanoTime() < deadline) Thread.sleep(100)
-        return !p.isAlive
+    private fun waitExit(p: Process, millis: Long): Boolean = try {
+        p.waitFor(millis, TimeUnit.MILLISECONDS)
+    } catch (_: InterruptedException) {
+        !p.isAlive
     }
 
     /** Guest `dsh web` identity, retained through the final pre-signal PID-reuse check. */
@@ -410,8 +410,8 @@ class DshProcess(
         try {
             reader.useLines { lines ->
                 lines.forEach { line ->
+                    if (!readyReported && line.contains("token=")) detectToken(line)
                     listener.onLog(line, stream, redactor.line(line))
-                    if (!readyReported) detectToken(line)
                 }
             }
         } catch (_: Exception) {
@@ -428,18 +428,14 @@ class DshProcess(
         val base = "http://127.0.0.1:$port"
         thread(name = "dsh-ready", isDaemon = true) {
             val deadline = System.currentTimeMillis() + 90_000
-            var delayMs = 20L
+            var delayMs = 10L
             while (System.currentTimeMillis() < deadline && !stopping && process?.isAlive == true) {
                 if (canConnect(port)) {
                     listener.onReady(this, base, token)
                     return@thread
                 }
                 Thread.sleep(delayMs)
-                delayMs = when {
-                    delayMs < 50L -> 50L
-                    delayMs < 100L -> 100L
-                    else -> 250L
-                }
+                delayMs = (delayMs * 2).coerceAtMost(50L)
             }
             if (!stopping && process?.isAlive == true) {
                 failStart("token seen but port $port never accepted connections")
@@ -449,8 +445,8 @@ class DshProcess(
 
     /** Reads only this app's uid. Environment values are used for ownership, never logged. */
     private val processReader = object : RuntimeProcessReader {
-        override fun pids(): List<Int> = (File("/proc").listFiles() ?: throw IOException("cannot enumerate /proc"))
-            .mapNotNull { it.name.toIntOrNull() }
+        override fun pids(): List<Int> = (File("/proc").list() ?: throw IOException("cannot enumerate /proc"))
+            .mapNotNull { it.toIntOrNull() }
         override fun uid(pid: Int): Int? = try {
             Os.stat("/proc/$pid").st_uid
         } catch (error: ErrnoException) {
@@ -490,6 +486,8 @@ class DshProcess(
         val roots = setOf(rootfs.absolutePath, rootfs.canonicalPath)
         val deadline = System.nanoTime() + 2_000_000_000L
         var first = true
+        var lastUncertain = -1
+        var unchangedUncertain = 0
         while (true) {
             // A persisted bare PID can be reused by a hidden, unrelated process.
             // Only captured identities supplement the current /proc enumeration.
@@ -498,6 +496,11 @@ class DshProcess(
             val owned = RuntimeProcessOwnership.owned(snapshot.records, roots, myPid, cleanupKnown)
             owned.forEach { cleanupKnown[it.pid] = it.started }
             val ownedRemaining = owned.isNotEmpty() || cleanupKnown.isNotEmpty()
+            if (!ownedRemaining) {
+                val uncertainCount = snapshot.uncertain.size
+                if (lastUncertain >= 0 && uncertainCount >= lastUncertain) unchangedUncertain++ else unchangedUncertain = 0
+                lastUncertain = uncertainCount
+            }
             if (!ownedRemaining && snapshot.observed) {
                 // This cache is shared across rootfs instances. Another engine may still use its glue.
                 val temp = File(context.cacheDir, "proot-tmp").absolutePath
@@ -507,7 +510,9 @@ class DshProcess(
             owned.filter { it.proot }.forEach { signalOwned(it, if (first) OsConstants.SIGQUIT else OsConstants.SIGKILL) }
             owned.filterNot { it.proot }.forEach { signalOwned(it, OsConstants.SIGKILL) }
             first = false
-            if ((!ownedRemaining && allowObservationGap) || System.nanoTime() >= deadline) {
+            if ((!ownedRemaining && allowObservationGap) ||
+                (!ownedRemaining && unchangedUncertain >= 2) ||
+                System.nanoTime() >= deadline) {
                 listener.onLog("[dsh-app] cleanup incomplete: ${owned.size} owned process(es) remain; " +
                     "${snapshot.uncertain.size} process observation(s) unavailable" +
                     if (snapshot.enumerationFailed) "; /proc enumeration unavailable" else "", "system")
@@ -534,7 +539,7 @@ class DshProcess(
         private val SECRET_KEY = Regex("(?i)(key|token|secret|password)")
 
         fun canConnect(port: Int): Boolean = try {
-            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 500); true }
+            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 100); true }
         } catch (_: Exception) {
             false
         }

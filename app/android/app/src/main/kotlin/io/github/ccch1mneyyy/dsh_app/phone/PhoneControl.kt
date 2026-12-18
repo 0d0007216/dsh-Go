@@ -1365,7 +1365,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         lastStatus = report
         main.post {
             if (sinks.isEmpty()) return@post
-            val configuredLimit = existingBackground()?.configuredParallelLimit() ?: 1
+            val configuredLimit = existingBackground()?.configuredParallelLimit() ?: 3
             val outgoing = capacityStatusForDelivery(s, configuredLimit)
             sinks.forEach { runCatching { it(outgoing) } }
             // Capture/lastStatus/revision stay on ticker; never splice a new limit into old facts.

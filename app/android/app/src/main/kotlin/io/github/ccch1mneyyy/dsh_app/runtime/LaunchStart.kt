@@ -1,8 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.runtime
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import io.github.ccch1mneyyy.dsh_app.performance.DevicePerformance
 import io.github.ccch1mneyyy.dsh_app.performance.DeviceProfile
 import io.github.ccch1mneyyy.dsh_app.performance.PerformancePolicy
@@ -41,11 +39,13 @@ object LaunchStart {
         return decided
     }
 
-    /** Service STOP and the decision callback run on main. Retire only a decision already pending. */
+    /** Service STOP runs on main; the policy thread decides off main. Retire only a decision already pending. */
     internal fun cancelPending() {
-        if (!tried || decided != null) return
-        decided = false
-        decisionLatch.countDown()
+        synchronized(this) {
+            if (!tried || decided != null) return
+            decided = false
+            decisionLatch.countDown()
+        }
     }
 
     /**
@@ -62,34 +62,48 @@ object LaunchStart {
         if (tried) return
         tried = true
         val app = context.applicationContext
-        // The first device probe includes sysfs. Start it beside Flutter, never on the UI thread.
+        // The first device probe includes sysfs, prefs reads hit disk and the policy check waits
+        // for the runtime probe: all beside Flutter, never on the UI thread.
         thread(name = "dsh-launch-policy", isDaemon = true) {
             val profile = runCatching { DevicePerformance.read(app) }.getOrDefault(DeviceProfile())
-            Handler(Looper.getMainLooper()).post { startIfAllowed(app, profile) }
+            startIfAllowed(app, profile)
         }
     }
 
     private fun startIfAllowed(context: Context, profile: DeviceProfile) {
         try {
-            // An accepted STOP may have completed while the policy thread was still preparing this callback.
-            if (decided != null) return
             val prefs = context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)
+            val phoneStorage = prefs.getBoolean(K_PHONE_STORAGE, false)
+            val visualReplies = prefs.getBoolean(K_VISUAL_REPLIES, true)
             val controller = RuntimeController.get(context)
-            if (!controller.shouldAutoStart(PerformancePolicy.autoStart(context, profile))) {
-                decided = false
-                return
+            val allowed = controller.shouldAutoStart(PerformancePolicy.autoStart(context, profile))
+            synchronized(this) {
+                // An accepted STOP may have completed while the policy thread was still preparing this.
+                if (decided != null) return
+                if (!allowed) {
+                    decided = false
+                    return
+                }
             }
             // The same call RootGate makes (runtime_state.dart start()): no env, the current mode.
+            // RuntimeController.start is @Synchronized and only posts main-thread work itself.
             controller.start(
                 emptyMap(),
-                phoneStorage = prefs.getBoolean(K_PHONE_STORAGE, false),
+                phoneStorage = phoneStorage,
                 mode = null,
-                visualReplies = prefs.getBoolean(K_VISUAL_REPLIES, true),
+                visualReplies = visualReplies,
             )
-            decided = true
+            val cancelled = synchronized(this) {
+                if (decided != null) true else {
+                    decided = true
+                    false
+                }
+            }
+            // A STOP accepted during start() could not see a pending decision; undo the launch.
+            if (cancelled) controller.stop()
         } catch (_: Exception) {
             // RootGate starts it a moment later.
-            decided = false
+            synchronized(this) { if (decided == null) decided = false }
         } finally {
             decisionLatch.countDown()
         }

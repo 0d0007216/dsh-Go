@@ -35,9 +35,9 @@ internal object BackgroundRuntime {
             Proto.OP_SCROLL, Proto.OP_KEY, Proto.OP_TEXT)
 
     fun firstMs(op: String): Long = when (op) {
-        Proto.OP_CREATE, Proto.OP_LAUNCH -> 300L
-        Proto.OP_TEXT -> 200L
-        else -> 250L
+        Proto.OP_CREATE, Proto.OP_LAUNCH -> 180L
+        Proto.OP_TEXT -> 100L
+        else -> 130L
     }
 
     /** Missing/partial/canvas evidence keeps the old allowance; it is not a new refusal. */

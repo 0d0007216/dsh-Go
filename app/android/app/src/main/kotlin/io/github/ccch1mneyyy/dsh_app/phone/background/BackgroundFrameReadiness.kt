@@ -3,7 +3,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.background
 /** A black frame is uncertain, never evidence of FLAG_SECURE. Used by the actual capture loop. */
 internal object BackgroundFrameReadiness {
     const val CAPTURE_TIMEOUT_MS = 2_500L
-    const val RETRY_WAIT_MS = 200L
+    const val RETRY_WAIT_MS = 80L
 
     enum class Next { READY, RETRY, NOT_READY }
 

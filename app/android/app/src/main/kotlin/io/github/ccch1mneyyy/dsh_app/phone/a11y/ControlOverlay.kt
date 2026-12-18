@@ -162,7 +162,8 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
     private var pendingConfirm: Pending<Decision>? = null
     private var pendingHandoff: Pending<HandoffResult>? = null
     @Volatile private var sharedPrompt: PromptPresentation? = null
-    private var passThrough = false
+    @Volatile private var passThrough = false
+    @Volatile private var hasAttachedOverlay = false
     private val captureVisibility = CaptureVisibility()
     private val captureHidden: Boolean get() = captureVisibility.hidden
     private var darkBuilt: Boolean? = null
@@ -226,8 +227,22 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         overlayPrefs.registerOnSharedPreferenceChangeListener(prefsListener)
         LiveActivity.islandListener = islandListener
         PhoneThoughts.listener = thoughtListener
+        trackRoot(beam.root)
         // Ask now, so the first task already knows whether the phone's own island takes it.
         LiveActivity.islandShows(service)
+    }
+
+    private fun refreshAttachedOverlay() {
+        hasAttachedOverlay = pill?.root?.isAttachedToWindow == true || ball?.root?.isAttachedToWindow == true ||
+            confirmCard?.root?.isAttachedToWindow == true || handoffCard?.root?.isAttachedToWindow == true ||
+            screen?.root?.isAttachedToWindow == true || awake?.isAttachedToWindow == true || beam.attached
+    }
+
+    private fun trackRoot(view: View) {
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { refreshAttachedOverlay() }
+            override fun onViewDetachedFromWindow(v: View) { refreshAttachedOverlay() }
+        })
     }
 
     private class Pending<T : Any> {
@@ -393,6 +408,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
 
     /** Makes every overlay window untouchable (true) so an injected stroke reaches the app below. */
     fun setPassThrough(on: Boolean) {
+        if (!hasAttachedOverlay) { passThrough = on; return }
         // Cleanup must survive a busy main thread or an interrupted gesture worker.
         // Gesture calls are serialized; this stays ahead of the next queued enable.
         if (!on) { main.post { applyPassThrough(false) }; return }
@@ -410,6 +426,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
     internal fun hideForCaptureWithReceipt(): Set<Int>? = captureHiddenResult(true, true)
 
     private fun captureHiddenResult(hide: Boolean, includeWindowIds: Boolean): Set<Int>? {
+        if (!hasAttachedOverlay) return if (includeWindowIds) emptySet() else null
         if (Looper.myLooper() == Looper.getMainLooper()) {
             // The main-thread pet caller schedules its own delay before it shoots.
             applyCaptureHidden(hide)
@@ -649,12 +666,14 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             val made = buildScreen()
             if (made.show(s(R.string.overlay_window_title), captureHidden)) {
                 screen = made
+                refreshAttachedOverlay()
                 if (passThrough) applyTouchable(made.root, made.params, false)
                 return true
             }
         } else if (!want && w != null) {
             screen = null
             w.remove(animated = animationsOn())
+            refreshAttachedOverlay()
             return true
         }
         return false
@@ -673,7 +692,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             override fun stop() = stopFromPill()
             override fun back() = backToApp()
             override fun minimized(min: Boolean) = syncPreview()
-        })
+        }).also { trackRoot(it.root) }
     }
 
     private fun applyTouchable(root: View, params: WindowManager.LayoutParams, touchable: Boolean) {
@@ -696,13 +715,14 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             darkBuilt = isDark()
             imeTop = imeWindowTop()
             val p = buildPill()
+            trackRoot(p.root)
             val silent = islandMode()
             if (silent || screenMode()) p.root.visibility = View.GONE
             // The beam's window first, so the control's windows come over it.
             if (!silent) {
                 beam.attach(s(R.string.overlay_window_title), isDark(), ThemeAccent.notificationColor(service), captureHidden || passThrough)
             }
-            if (!add(p.root, p.params)) { beam.detach(animated = false); return }
+            if (!add(p.root, p.params)) { beam.detach(animated = false); refreshAttachedOverlay(); return }
             pill = p
             ballShown = false
             fold.start(now())
@@ -820,6 +840,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         val want = edgeGlow && !islandMode() && pill != null && !stoppedNote && handoffCard == null && !onBackground()
         if (want && !beam.attached) {
             beam.attach(s(R.string.overlay_window_title), isDark(), ThemeAccent.notificationColor(service), captureHidden || passThrough)
+            refreshAttachedOverlay()
         }
         beam.set(on = want, paused = paused)
         beam.setHidden(captureHidden || passThrough)
@@ -846,6 +867,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
     private fun removePill(animated: Boolean, preservePrompts: Boolean = false) {
         clearPreview()
         screen?.let { screen = null; it.remove(animated && animationsOn()) }
+        refreshAttachedOverlay()
         timedTask = null
         taskStartedAt = null
         val p = pill ?: return
@@ -855,6 +877,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         lift?.cancel()
         lift = null
         beam.detach(animated && animationsOn())
+        refreshAttachedOverlay()
         fold.reset()
         if (preservePrompts) {
             if (waiting()) fold.hold(FoldClock.Hold.CONFIRM, now())
@@ -875,13 +898,14 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         if (!animated || !animationsOn() || roots.isEmpty()) {
             remove(p.root)
             b?.detach()
+            refreshAttachedOverlay()
             return
         }
         b?.cancelGlide()
         var left = roots.size
         for (r in roots) {
             r.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(180).setInterpolator(OverlayMotion.emphasized).withEndAction {
-                if (--left == 0) { remove(p.root); b?.detach() }
+                if (--left == 0) { remove(p.root); b?.detach(); refreshAttachedOverlay() }
             }.start()
         }
     }
@@ -1281,6 +1305,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             addView(PhonePromptUi.card(service, p), FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         }
+        trackRoot(root)
         showWindow(root)
         val layout = params(top = false, keepScreenOn = true)
         place(root, layout, top = false)
@@ -1288,6 +1313,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         if (!p.markShown()) { remove(root); return null }
         sharedPrompt = p
         confirmCard = Card(root, layout, null)
+        refreshAttachedOverlay()
         root.addOnLayoutChangeListener(obstacleWatch)
         holdFold(FoldClock.Hold.CONFIRM)
         renderPill()
@@ -1308,6 +1334,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         darkBuilt = isDark()
         val deadline = SystemClock.uptimeMillis() + request.timeoutMs
         val root = FrameLayout(service).apply { setPadding(dp(6), dp(8), dp(6), dp(6)); clipToPadding = false }
+        trackRoot(root)
         val card = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             background = surface(c, dp(24).toFloat())
@@ -1393,6 +1420,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         if (!add(root, params)) return false
         if (pending.value != null) { remove(root); return false }
         confirmCard = Card(root, params, tick)
+        refreshAttachedOverlay()
         root.addOnLayoutChangeListener(obstacleWatch)
         pendingConfirm = pending
         tick.run()
@@ -1408,6 +1436,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         card.root.removeOnLayoutChangeListener(obstacleWatch)
         remove(card.root)
         confirmCard = null
+        refreshAttachedOverlay()
         pendingConfirm = null
         releaseFold(FoldClock.Hold.CONFIRM)
         renderPill()
@@ -1424,6 +1453,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         darkBuilt = isDark()
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         val root = FrameLayout(service).apply { setPadding(dp(6), dp(4), dp(6), dp(8)); clipToPadding = false }
+        trackRoot(root)
         val card = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             background = surface(c, dp(22).toFloat())
@@ -1479,6 +1509,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         if (!add(root, params)) return false
         if (pending.value != null) { remove(root); return false }
         handoffCard = Card(root, params, tick)
+        refreshAttachedOverlay()
         pendingHandoff = pending
         // The card says it all: capsule and ball step aside, and the capsule comes back after.
         holdFold(FoldClock.Hold.HANDOFF)
@@ -1526,6 +1557,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         card.tick?.let(main::removeCallbacks)
         remove(card.root)
         handoffCard = null
+        refreshAttachedOverlay()
         pendingHandoff = null
         syncWindows()
         releaseFold(FoldClock.Hold.HANDOFF)
@@ -1721,7 +1753,9 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             },
         )
         if (!b.attach(s(R.string.overlay_window_title), passThrough, b.dockPos())) return null
+        trackRoot(b.root)
         ball = b
+        refreshAttachedOverlay()
         renderPill(animated = false)
         return b
     }
@@ -1857,9 +1891,11 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         if (!want) {
             awake?.let { remove(it) }
             awake = null
+            refreshAttachedOverlay()
             return
         }
         val v = View(service)
+        trackRoot(v)
         val lp = WindowManager.LayoutParams(
             1,
             1,
@@ -1872,6 +1908,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             title = s(R.string.overlay_window_title)
         }
         if (add(v, lp)) awake = v
+        refreshAttachedOverlay()
     }
 
     private fun showWindow(root: View) {
@@ -1996,7 +2033,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
     }
 
     private fun add(view: View, params: WindowManager.LayoutParams): Boolean = try {
-        wm.addView(view, params); true
+        wm.addView(view, params); hasAttachedOverlay = true; true
     } catch (e: Exception) { Log.w(TAG, "overlay addView failed", e); false }
 
     private fun update(view: View, params: WindowManager.LayoutParams) {
@@ -2005,6 +2042,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
 
     private fun remove(view: View) {
         try { wm.removeView(view) } catch (_: Exception) {}
+        refreshAttachedOverlay()
     }
 
     private fun enter(view: View) {

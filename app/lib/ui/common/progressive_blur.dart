@@ -13,7 +13,7 @@ import 'ui_trace.dart';
 /// - **Impeller 路径（Android / iOS 真机）**：使用单 Pass 逐像素变量模糊片段着色器
 ///   （`shaders/fx/progressive_blur.frag` + `ui.ImageFilter.shader`）直接采样背景，
 ///   在清晰外边缘处模糊半径数学上连续收敛至 `0.0`，彻底消除阶梯横线与硬边界。
-/// - **Skia / 测试回退路径**：使用 7 层 `t^2.2` 缓入阶梯裁剪 [BackdropFilter]（最外层
+/// - **Skia / 测试回退路径**：使用 4 层 `t^2.2` 缓入阶梯裁剪 [BackdropFilter]（最外层
 ///   起始 σ 仅约 `0.11dp`），同样不包 [ShaderMask] / 外层 [Opacity] 以免离屏隔离背景采样。
 ///
 /// 性能与降级约定：
@@ -34,8 +34,8 @@ class ProgressiveBlur extends StatelessWidget {
     this.child,
   });
 
-  /// Skia/OHOS 回退路径最多叠加的阶梯 [BackdropFilter] 层数（保持与既有 7 层渐进曲线一致）。
-  static const maxFallbackLayers = 7;
+  /// Skia/OHOS 回退路径最多叠加的阶梯 [BackdropFilter] 层数（保持与既有 4 层渐进曲线一致）。
+  static const maxFallbackLayers = 4;
 
   /// 模糊增强的方向：
   /// - [AxisDirection.up]：靠近顶边最模糊、向下渐清（用于顶栏）；
@@ -49,7 +49,7 @@ class ProgressiveBlur extends StatelessWidget {
   /// 最贴边处叠加后的目标等效模糊半径 σ（逻辑像素）。
   final double maxSigma;
 
-  /// Skia 回退路径的阶梯模糊层数（默认 7 层，受 [maxFallbackLayers] 封顶，与着色器共用 `t^2.2` 缓入曲线）。
+  /// Skia 回退路径的阶梯模糊层数（默认 4 层，受 [maxFallbackLayers] 封顶，与着色器共用 `t^2.2` 缓入曲线）。
   final int layers;
 
   /// 模糊强度（0..1），供滚动状态平滑驱动，避免外包 `Opacity` 切断背景采样。
@@ -84,7 +84,7 @@ class ProgressiveBlur extends StatelessWidget {
   }
 
   static ui.ImageFilter _filterFor(double sigma) {
-    final key = (sigma * 100).round();
+    final key = (sigma * 4).round();
     final cached = _filterCache[key];
     if (cached != null) return cached;
     if (_filterCache.length >= 64) _filterCache.clear();

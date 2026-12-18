@@ -44,6 +44,10 @@ class MainActivity : FlutterActivity() {
     /** The selection toolbar's text actions, asked of the engine once (see [CachedTextActions]). */
     private var textActions: CachedTextActions? = null
 
+    private val cachedMetaData by lazy(LazyThreadSafetyMode.NONE) {
+        packageManager.getActivityInfo(ComponentName(this, MainActivity::class.java), PackageManager.GET_META_DATA).metaData
+    }
+
     /**
      * One engine per process, outliving this activity: swiping the app away from recents keeps
      * Dart running, and with it the event subscriptions behind turn-finished / needs-you
@@ -58,8 +62,7 @@ class MainActivity : FlutterActivity() {
      * alias opened it: Flutter reads it for getComponentName(), which is the alias — that has
      * none of it, and is disabled once the user picks another 桌面图标 (icons/).
      */
-    override fun getMetaData(): Bundle? =
-        packageManager.getActivityInfo(ComponentName(this, MainActivity::class.java), PackageManager.GET_META_DATA).metaData
+    override fun getMetaData(): Bundle? = cachedMetaData
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 「打开 App 时自动启动」: DSH boots while Flutter starts, not after its first frame.

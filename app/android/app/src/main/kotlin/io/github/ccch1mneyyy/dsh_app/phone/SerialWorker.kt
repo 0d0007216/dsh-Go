@@ -229,7 +229,7 @@ class SerialWorker internal constructor(
     }
 
     companion object {
-        private const val POLL_MS = 50L
+        private const val POLL_MS = 15L
         internal fun now(): Long = System.nanoTime() / 1_000_000
     }
 }

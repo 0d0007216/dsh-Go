@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -161,13 +162,15 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
       case RuntimeProgressEvent():
         state = state.copyWith(progress: event);
       case RuntimeLogsEvent(:final entries):
-        for (final entry in entries) {
-          for (final issue in RelocationIssue.values) {
-            if (!entry.line.contains(issue.code) || state.relocation.contains(issue)) continue;
-            state = state.copyWith(
-              relocation: {...state.relocation, issue},
-              notice: _relocationSaid.add(issue) ? RuntimeNotice((state.notice?.seq ?? 0) + 1, issue.text) : null,
-            );
+        if (Platform.isIOS) {
+          for (final entry in entries) {
+            for (final issue in RelocationIssue.values) {
+              if (!entry.line.contains(issue.code) || state.relocation.contains(issue)) continue;
+              state = state.copyWith(
+                relocation: {...state.relocation, issue},
+                notice: _relocationSaid.add(issue) ? RuntimeNotice((state.notice?.seq ?? 0) + 1, issue.text) : null,
+              );
+            }
           }
         }
       case RuntimeNoticeEvent(:final text):
@@ -283,6 +286,7 @@ class LocalRuntimeLogsController extends Notifier<List<String>> {
     final pending = ListQueue<RuntimeLogEntry>();
     var loading = true;
     var throughSeq = 0;
+    var emittedSeq = -1;
 
     bool append(Iterable<RuntimeLogEntry> entries) {
       var changed = false;
@@ -296,6 +300,12 @@ class LocalRuntimeLogsController extends Notifier<List<String>> {
       return changed;
     }
 
+    void emit() {
+      if (throughSeq == emittedSeq) return;
+      emittedSeq = throughSeq;
+      state = List.unmodifiable(lines);
+    }
+
     final sub = bridge.events.listen((event) {
       if (event is! RuntimeLogsEvent) return;
       if (loading) {
@@ -304,7 +314,7 @@ class LocalRuntimeLogsController extends Notifier<List<String>> {
           pending.removeFirst();
         }
       } else if (append(event.entries)) {
-        state = List.unmodifiable(lines);
+        emit();
       }
     }, onError: (_) {});
     r.onDispose(sub.cancel);
@@ -322,7 +332,7 @@ class LocalRuntimeLogsController extends Notifier<List<String>> {
       append(pending);
       pending.clear();
       loading = false;
-      state = List.unmodifiable(lines);
+      emit();
     }
 
     unawaited(bootstrap());

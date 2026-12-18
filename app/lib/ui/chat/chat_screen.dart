@@ -2312,10 +2312,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   LayoutId(
                     id: _Slot.pluginOverlay,
                     child: ClipRect(
-                      child: MediaQuery(
-                        // The layout already reserves the native chrome and keyboard.
-                        data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero, viewInsets: EdgeInsets.zero),
-                        child: PluginOverlayLayer(sessionId: sessionId),
+                      child: Builder(
+                        builder: (context) => MediaQuery(
+                          // The layout already reserves the native chrome and keyboard.
+                          data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero, viewInsets: EdgeInsets.zero),
+                          child: PluginOverlayLayer(sessionId: sessionId),
+                        ),
                       ),
                     ),
                   ),

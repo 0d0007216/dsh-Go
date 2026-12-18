@@ -349,8 +349,8 @@ internal object TreeCapture {
 
     private fun convert(node: AccessibilityNodeInfo, depth: Int, st: State, refresh: Boolean = true): UiNode? {
         st.visitedNodes++
-        if (refresh) refreshTyped(node, st)
         if (!node.isVisibleToUser) { release(node); return null }
+        if (refresh) refreshTyped(node, st)
         node.getBoundsInScreen(st.rect)
         val bounds = Box(st.rect.left, st.rect.top, st.rect.right, st.rect.bottom)
         val ref = st.natives.size
