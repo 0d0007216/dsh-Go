@@ -974,7 +974,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             current.openApproval == null) {
       ok = await chat.answer(request, [QuestionAnswer(request.questions.single.id, custom: text)]);
     } else {
-      ok = await _sendVersionPrompt(chat, sessionId, text, client, attachments: drafts, mode: mode);
+      final forceMulti = ref.read(forceMultiAgentProvider);
+      final outbound = forceMulti && text.isNotEmpty && !text.startsWith('[多智能体并发]')
+          ? '[多智能体并发] $text'
+          : text;
+      ok = await _sendVersionPrompt(chat, sessionId, outbound, client, attachments: drafts, mode: mode);
       // A generation request, counted on top of its turn.
       if (ok && generate != null && mounted) ref.read(usageStatsProvider.notifier).count(UsageCount.gen);
     }
@@ -2858,16 +2862,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         );
       }
     }
-    if (capsule == null) return pill;
-    if (pill == null) return capsule;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        pill,
-        const SizedBox(width: GenerateCapsuleMetrics.gap),
-        Flexible(child: capsule),
-      ],
-    );
+    final forceMulti = ref.watch(forceMultiAgentProvider);
+    final multiPill = risk
+        ? MultiAgentPill(
+            enabled: forceMulti,
+            onTap: () {
+              Feel.tick();
+              ref.read(forceMultiAgentProvider.notifier).toggle();
+            },
+          )
+        : null;
+    if (pill == null && multiPill == null && capsule == null) return null;
+    final items = <Widget>[];
+    void addItem(Widget w, {bool flexible = false}) {
+      if (items.isNotEmpty) items.add(const SizedBox(width: GenerateCapsuleMetrics.gap));
+      items.add(flexible ? Flexible(child: w) : w);
+    }
+    if (pill != null) addItem(pill);
+    if (multiPill != null) addItem(multiPill);
+    if (capsule != null) addItem(capsule, flexible: true);
+    if (items.length == 1) return items.single;
+    return Row(mainAxisSize: MainAxisSize.min, children: items);
   }
 
   /// 「自动允许中」/「完全权限」 beside the activity strip while a reply generates.

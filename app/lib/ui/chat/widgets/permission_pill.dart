@@ -6,6 +6,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../features/feature_format.dart' show permissionName;
@@ -13,6 +14,76 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 
 export 'auto_approve_pill.dart' show AutoApprovePill;
+
+/// Frontend toggle for forcing multi-agent parallelism on all chat prompts.
+/// Defaults to OFF on every launch and never gates background phone tasks.
+class ForceMultiAgentController extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void toggle() => state = !state;
+}
+
+final forceMultiAgentProvider = NotifierProvider<ForceMultiAgentController, bool>(ForceMultiAgentController.new);
+
+/// 「多智能体」 toggle pill beside [PermissionPill] / plugin capsules.
+class MultiAgentPill extends StatelessWidget {
+  const MultiAgentPill({super.key, required this.enabled, required this.onTap});
+
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final bg = enabled
+        ? Color.alphaBlend(cs.primaryContainer.withValues(alpha: 0.94), cs.surface)
+        : Color.alphaBlend(cs.surfaceContainerHighest.withValues(alpha: 0.72), cs.surface);
+    final border = enabled ? cs.primary.withValues(alpha: 0.55) : cs.outlineVariant.withValues(alpha: 0.45);
+    final fg = enabled ? cs.onPrimaryContainer : cs.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      toggled: enabled,
+      label: enabled ? '多智能体并发已开启' : '多智能体并发已关闭',
+      excludeSemantics: true,
+      child: Material(
+        color: bg,
+        shape: StadiumBorder(side: BorderSide(color: border, width: enabled ? 0.8 : 0.5)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: PermissionPillMetrics.height,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: PermissionPillMetrics.inset),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    enabled ? Icons.hub_rounded : Icons.hub_outlined,
+                    size: PermissionPillMetrics.icon,
+                    color: fg,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    enabled ? '多智能体 · 开' : '多智能体',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: fg,
+                      fontWeight: enabled ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The pills' shared geometry; `test/chat/plus_panel_test.dart` measures it.
 abstract final class PermissionPillMetrics {
