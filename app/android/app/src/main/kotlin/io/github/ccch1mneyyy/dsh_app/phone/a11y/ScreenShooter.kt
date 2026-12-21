@@ -168,14 +168,13 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
                 capturedWindowId = if (capturedWindow) window!!.id else null,
                 hiddenOverlayWindowIds = hiddenOverlayWindowIds, luminanceGrid = grid)
             var scaled = if (factor < 1f) Bitmap.createScaledBitmap(bitmap, w, h, true) else bitmap
-            val needsDraw = marks.isNotEmpty() || secrets.isNotEmpty() || redactions.redactedBounds.isNotEmpty()
-            if (needsDraw && (scaled === bitmap || !scaled.isMutable)) {
+            if (scaled === bitmap || !scaled.isMutable) {
                 val mutable = scaled.copy(Bitmap.Config.ARGB_8888, true)
                 if (scaled !== bitmap) scaled.recycle()
                 scaled = mutable
             }
             try {
-                if (needsDraw) draw(scaled, marks, secrets, origin, sx, sy, redactions.redactedBounds)
+                draw(scaled, marks, secrets, origin, sx, sy, redactions.redactedBounds)
                 val out = ByteArrayOutputStream(64 * 1024)
                 scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)
                 return Shot(out.toByteArray(), "image/jpeg", geometry, false, null, takenAt,
@@ -312,6 +311,46 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
         for (b in ocrRedactions) {
             canvas.drawRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), grey)
         }
+        drawCoordinateGrid(canvas, bitmap.width, bitmap.height)
+    }
+
+    /** Subtle 100px pixel ruler grid so vision models read exact tap_xy coordinates within ±5px. */
+    private fun drawCoordinateGrid(canvas: Canvas, width: Int, height: Int) {
+        val step = 100
+        val line = Paint().apply { color = Color.argb(55, 0, 190, 255); strokeWidth = 1f }
+        val pill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(155, 15, 23, 42) }
+        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val fm = label.fontMetrics
+        val th = fm.descent - fm.ascent + 2f
+        var x = step
+        while (x < width) {
+            canvas.drawLine(x.toFloat(), 0f, x.toFloat(), height.toFloat(), line)
+            val txt = x.toString()
+            val tw = label.measureText(txt) + 6f
+            val lx = (x - tw / 2f).coerceIn(0f, (width - tw).coerceAtLeast(0f))
+            canvas.drawRoundRect(RectF(lx, 2f, lx + tw, 2f + th), 3f, 3f, pill)
+            canvas.drawText(txt, lx + 3f, 3f - fm.ascent, label)
+            x += step
+        }
+        var y = step
+        while (y < height) {
+            canvas.drawLine(0f, y.toFloat(), width.toFloat(), y.toFloat(), line)
+            val txt = y.toString()
+            val tw = label.measureText(txt) + 6f
+            val ly = (y - th / 2f).coerceIn(0f, (height - th).coerceAtLeast(0f))
+            canvas.drawRoundRect(RectF(2f, ly, 2f + tw, ly + th), 3f, 3f, pill)
+            canvas.drawText(txt, 5f, ly + 1f - fm.ascent, label)
+            y += step
+        }
+        val dim = "${width}x${height}"
+        val dtw = label.measureText(dim) + 8f
+        val dr = RectF((width - dtw - 2f).coerceAtLeast(0f), (height - th - 2f).coerceAtLeast(0f), width - 2f, height - 2f)
+        canvas.drawRoundRect(dr, 3f, 3f, pill)
+        canvas.drawText(dim, dr.left + 4f, dr.top + 1f - fm.ascent, label)
     }
 
 }

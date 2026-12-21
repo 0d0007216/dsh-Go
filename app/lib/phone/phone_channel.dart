@@ -776,8 +776,8 @@ class PhoneOverlayPrefs {
   /// Off: the island stays as the person left it and folds into the ball only by hand.
   static const defaultAutoCollapse = false;
 
-  /// Off by default in silent build: no screen edge glow unless turned on.
-  static const defaultEdgeGlow = false;
+  /// On: the screen's edge glows while DSH operates the phone.
+  static const defaultEdgeGlow = true;
 
   /// On: where the phone has its own island (HyperOS, ColorOS, MagicOS), the task shows there.
   static const defaultSystemIsland = true;

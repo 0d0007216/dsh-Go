@@ -2080,27 +2080,33 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 else "截图目标附近或当前应用已变化，没有点击。请重新看屏幕。" // l10n:keep agent screen result
                 return ActionResult(false, reason, toSnapshot(publish(cap, false)))
             }
-            val shot = captureVerificationShot(cap)
-            verificationShot = shot
-            val currentImage = shot?.observation
-            if (cancelled(gen)) throw InterruptedException()
-            // Only this existing verification image may continue the same ordinary native tap.
-            // Preparing it never changes the old image's time, publication or source policy.
-            if (originalTarget != null && a.originalMainScope === visual.currentScope() &&
-                visualEvidence(cap)?.target(point.first, point.second) == originalTarget &&
-                cap.imageTransitions == visual.transitions() && renewalEvents == clock.count &&
-                shot?.viewport?.contains(point.first, point.second) == true)
-                renewalSources = ImageReadSources.knownPackages(cap, shot, ownPackage)
-            val now = SystemClock.uptimeMillis()
-            // l10n:keep agent screen result
-            if (currentImage == null || !currentImage.isFresh(now) || currentImage.capturedUptimeMs < image.capturedUptimeMs ||
-                !image.isFresh(now) && renewalSources == null) {
-                val refreshed = publish(cap, false)
-                return ActionResult(false,
-                    "截图已过期或无法重新截图，没有点击。请重新 screen 加 image 再点。",
-                    toSnapshot(refreshed).copy(secure = refreshed.hidden || shot?.secure == true))
+            val preNow = SystemClock.uptimeMillis()
+            val reuseOriginalImage = image.isFresh(preNow) && (preNow - image.capturedUptimeMs) in 0..15_000L
+            if (reuseOriginalImage) {
+                beforeImage = image
+            } else {
+                val shot = captureVerificationShot(cap)
+                verificationShot = shot
+                val currentImage = shot?.observation
+                if (cancelled(gen)) throw InterruptedException()
+                // Only this existing verification image may continue the same ordinary native tap.
+                // Preparing it never changes the old image's time, publication or source policy.
+                if (originalTarget != null && a.originalMainScope === visual.currentScope() &&
+                    visualEvidence(cap)?.target(point.first, point.second) == originalTarget &&
+                    cap.imageTransitions == visual.transitions() && renewalEvents == clock.count &&
+                    shot?.viewport?.contains(point.first, point.second) == true)
+                    renewalSources = ImageReadSources.knownPackages(cap, shot, ownPackage)
+                val now = SystemClock.uptimeMillis()
+                // l10n:keep agent screen result
+                if (currentImage == null || !currentImage.isFresh(now) || currentImage.capturedUptimeMs < image.capturedUptimeMs ||
+                    !image.isFresh(now) && renewalSources == null) {
+                    val refreshed = publish(cap, false)
+                    return ActionResult(false,
+                        "截图已过期或无法重新截图，没有点击。请重新 screen 加 image 再点。",
+                        toSnapshot(refreshed).copy(secure = refreshed.hidden || shot?.secure == true))
+                }
+                beforeImage = currentImage
             }
-            beforeImage = currentImage
             dispatchObservation = beforeRuntimeDispatch(cap, current, observeDispatch = true)
         } finally { cap.recycle() }
         if (cancelled(gen)) throw InterruptedException()

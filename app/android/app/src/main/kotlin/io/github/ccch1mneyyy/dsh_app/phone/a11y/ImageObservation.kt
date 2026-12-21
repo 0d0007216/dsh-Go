@@ -85,6 +85,6 @@ internal class ImageObservation(val geometry: ImageGeometry, val capturedUptimeM
 
     companion object {
         const val TTL_MS = 90_000L
-        const val UNREADABLE_TTL_MS = 30_000L
+        const val UNREADABLE_TTL_MS = 90_000L
     }
 }

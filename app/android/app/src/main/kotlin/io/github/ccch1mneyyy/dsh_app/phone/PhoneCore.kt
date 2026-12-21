@@ -2031,7 +2031,7 @@ class PhoneCore(
         )
     }
 
-    private fun awaitMainDriver(owner: PhoneTasks.Owner, maxWaitMs: Long = 3_000L): PhoneDriver? {
+    private fun awaitMainDriver(owner: PhoneTasks.Owner, maxWaitMs: Long = 6_000L): PhoneDriver? {
         val initial = env.driver(PhoneScreen.MAIN, owner)
         if (initial != null && initial.availability().ok) return initial
         if (!current(owner) || !env.enabled() || env.isLocked()) return env.driver(PhoneScreen.MAIN, owner)
@@ -2076,7 +2076,7 @@ class PhoneCore(
         } catch (e: InterruptedException) {
             if (!current(owner) || Thread.currentThread().isInterrupted) throw e
             try {
-                val fresh = awaitMainDriver(owner, 3_000L) ?: return null
+                val fresh = awaitMainDriver(owner, 5_000L) ?: return null
                 if (!fresh.availability().ok) return null
                 read(fresh, useRuntimeWait = false)
             } catch (retry: InterruptedException) {

@@ -1459,8 +1459,12 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         }
         if (!mayRecover) {
             onStopAllRequested(reason, PhoneTasks.StopSource.ENVIRONMENT)
-        } else if (!stillEnabled && A11yKeeper.granted(app)) {
+        } else if (A11yKeeper.granted(app)) {
+            // Kick immediately (marks unboundSince or re-adds), then past UNBOUND_MS (1.2s) and 3.5s
+            // so a silent vivo unbind bounces back well inside the 10s grace window.
             ticker.execute { keep() }
+            ticker.schedule({ if (!PhoneA11yService.isConnected()) keep() }, 1_350L, TimeUnit.MILLISECONDS)
+            ticker.schedule({ if (!PhoneA11yService.isConnected()) keep() }, 3_500L, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -1516,7 +1520,15 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     private fun driverForTask(screen: PhoneScreen, task: PhoneTasks, owner: PhoneTasks.Owner): PhoneDriver? {
         if (screen == PhoneScreen.MAIN && PhoneRegistry.mainDriver == null && A11yKeeper.check(app)) {
             val until = SystemClock.elapsedRealtime() + KEEPER_WAIT_MS
-            while (PhoneRegistry.mainDriver == null && SystemClock.elapsedRealtime() < until) Thread.sleep(100)
+            var lastKick = SystemClock.elapsedRealtime()
+            while (PhoneRegistry.mainDriver == null && SystemClock.elapsedRealtime() < until) {
+                Thread.sleep(100)
+                val now = SystemClock.elapsedRealtime()
+                if (PhoneRegistry.mainDriver == null && now - lastKick >= 500L) {
+                    lastKick = now
+                    A11yKeeper.check(app)
+                }
+            }
         }
         if (screen != PhoneScreen.BACKGROUND) return PhoneRegistry.mainDriver
         return runCatching {
@@ -1587,8 +1599,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         private const val NOTIFY_FIX_ID = 4099
 
         /** How long a call needing the main screen waits for 自动恢复无障碍 to bring it back. */
-        private const val KEEPER_WAIT_MS = 3_000L
-        private const val A11Y_REBIND_GRACE_MS = 3_000L
+        private const val KEEPER_WAIT_MS = 8_000L
+        private const val A11Y_REBIND_GRACE_MS = 10_000L
 
         /** Installer packages of app stores; anything else (or none) counts as sideloaded. */
         private val STORES = setOf(

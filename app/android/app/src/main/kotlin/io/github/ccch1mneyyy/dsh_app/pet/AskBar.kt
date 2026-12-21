@@ -222,9 +222,8 @@ internal class AskBarView(
         setPadding(context.dp(12f), context.dp(8f), context.dp(12f), context.dp(8f))
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         maxLines = 3
-        isFocusable = false
-        isFocusableInTouchMode = false
-        if (Build.VERSION.SDK_INT >= 21) showSoftInputOnFocus = false
+        isFocusable = true
+        isFocusableInTouchMode = true
         filters = arrayOf(InputFilter.LengthFilter(MAX_TEXT))
     }
     private val mic = key(R.drawable.ic_pet_mic, AppStrings.get(context, R.string.pet_ask_hold_to_talk))
@@ -236,28 +235,6 @@ internal class AskBarView(
         setTextColor(palette.muted)
         visibility = GONE
     }
-    private val silentKeyboard = SilentKeyboardView(context, palette, object : SilentKeyboardView.KeyListener {
-        override fun onCommitText(text: String) {
-            val e = input.text ?: return
-            e.append(text)
-            input.setSelection(e.length)
-        }
-
-        override fun onBackspace() {
-            val e = input.text ?: return
-            if (e.isNotEmpty()) {
-                e.delete(e.length - 1, e.length)
-            }
-        }
-
-        override fun onClearAll() {
-            input.setText("")
-        }
-
-        override fun onSend() {
-            send()
-        }
-    })
 
     /** Her conversation, newest at the bottom: her chat only. */
     private val log = LinearLayout(context).apply { orientation = VERTICAL }
@@ -306,9 +283,8 @@ internal class AskBarView(
         val size = context.dp(38f)
         row.addView(mic, LayoutParams(size, size).apply { marginStart = context.dp(6f) })
         row.addView(sendKey, LayoutParams(size, size).apply { marginStart = context.dp(6f) })
-        addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(6f) })
-        addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(4f) })
-        addView(silentKeyboard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(if (companion) 10f else 6f) })
+        addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(6f) })
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -349,9 +325,9 @@ internal class AskBarView(
         refreshKeys()
     }
 
-    /** Conversation preview cap above the built-in silent keyboard. */
+    /** Conversation preview cap above the system IME. */
     private fun logCap(): Int =
-        minOf(context.dp(170f), (resources.displayMetrics.heightPixels * 0.20f).toInt(), logLimit ?: Int.MAX_VALUE)
+        minOf(context.dp(320f), (resources.displayMetrics.heightPixels * 0.32f).toInt(), logLimit ?: Int.MAX_VALUE)
 
     /**
      * How tall her conversation may be while the keyboard leaves only so much room above it: it
@@ -383,8 +359,7 @@ internal class AskBarView(
         scaleType = ImageView.ScaleType.CENTER
         contentDescription = label
         isClickable = true
-        isFocusable = false
-        isFocusableInTouchMode = false
+        isFocusable = true
     }
 
     /** The target's line, and the switch: [on] when 「新对话」 is chosen. */
@@ -568,7 +543,6 @@ internal class AskBarView(
     }
 
     private fun send() {
-        silentKeyboard.flushRawPinyin()
         val text = input.text?.toString() ?: return
         if (canSend(text, blocked, busy, listening)) listener.onSend(text.trim())
     }

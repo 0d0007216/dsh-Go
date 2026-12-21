@@ -2242,16 +2242,17 @@ internal object PetOverlay {
         // Her float's window is just what she draws, so the bar sits right beside her; the pixel
         // pet's keeps clear of every frame it may play.
         val pet = if (pv.companionGeometry != null) body else ScreenRect(at.x + pv.reach.left, body.top, at.x + pv.reach.right, body.bottom)
-        val w = (area.screenW - area.left - area.right - 2 * margin).coerceAtMost(ctx.dp(440f))
-        // The card is placed near the bottom at full comfortable width for the built-in silent keyboard.
+        val w = AskPlace.width(pet, dock.side, area, gap, margin, ctx.dp(ASK_MIN_DP), ctx.dp(ASK_MAX_DP))
+        // The card is placed; its window is the card and the shadow round it.
         val s = view.shadePx
         val (_, h) = view.measureFor(w + 2 * s)
-        val posX = ((area.screenW - w) / 2).coerceIn(EdgeSnap.minX(area, margin), EdgeSnap.maxX(area, w, margin))
-        val posY = (area.screenH - area.bottom - margin - (h - 2 * s)).coerceAtLeast(EdgeSnap.minY(area, margin))
-        // Keep FLAG_NOT_FOCUSABLE so foreground apps NEVER receive onWindowFocusChanged(false) or IME insets.
+        val pos = AskPlace.beside(pet, dock.side, w, h - 2 * s, area, gap, margin)
+        // Focusable while open so the system IME (WeChat Keyboard) pops up immediately.
         val params = baseParams(w + 2 * s, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH).apply {
-            x = posX - s
-            y = posY - s
+            flags = flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            x = pos.x - s
+            y = pos.y - s
         }
         try {
             val manager = wm ?: return
@@ -2271,6 +2272,8 @@ internal object PetOverlay {
             view.alpha = 0f
             view.animate().alpha(1f).setDuration(150).setInterpolator(easing).start()
         }
+        view.input.requestFocus()
+        view.post { if (askView === view) view.context.getSystemService(InputMethodManager::class.java)?.showSoftInput(view.input, 0) }
         evaluate()
         val request = ++askRequest
         callDart(if (companion) "companionAskTarget" else "askTarget", mapOf("fresh" to fresh)) { raw ->
@@ -2300,9 +2303,10 @@ internal object PetOverlay {
         val (_, h) = view.measureFor(p.width)
         if (h == before) return
         askH = h
-        val posY = (area.screenH - area.bottom - margin - (h - 2 * s)).coerceAtLeast(EdgeSnap.minY(area, margin))
-        askY = posY - s
-        p.y = askY
+        val pos = AskPlace.beside(pet, dock.side, p.width - 2 * s, h - 2 * s, area, ctx.dp(8f), margin)
+        val lifted = p.y != askY
+        askY = pos.y - s
+        p.y = if (lifted) (p.y - (h - before)).coerceAtLeast(EdgeSnap.minY(area, margin) - s) else askY
         update(view, p)
     }
 

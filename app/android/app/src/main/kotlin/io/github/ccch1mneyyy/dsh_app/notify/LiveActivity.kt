@@ -187,13 +187,13 @@ object LiveActivity {
      */
     fun islandSupport(context: Context): Map<String, Any?> {
         val ctx = attach(context)
-        return mapOf("vendor" to true, "shows" to checkIsland(ctx))
+        return mapOf("vendor" to (islandVendor() || XiaomiFocus.allowed(ctx)), "shows" to checkIsland(ctx))
     }
 
     private fun islandVendor(): Boolean = VendorSettings.vendorOf(Build.MANUFACTURER, Build.BRAND) in ISLAND_VENDORS
 
     private fun checkIsland(ctx: Context): Boolean {
-        val shows = enabled(ctx) && posts(ctx)
+        val shows = enabled(ctx) && posts(ctx) && (XiaomiFocus.allowed(ctx) || (islandVendor() && canPromote(ctx)))
         islandAt = SystemClock.elapsedRealtime()
         islandChecking = false
         if (island != shows) {
