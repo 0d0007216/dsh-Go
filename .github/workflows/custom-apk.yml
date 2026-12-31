@@ -78,7 +78,19 @@ jobs:
           path: |
             runtime/out
             runtime/out-tawcroot
+            runtime/out-root-pty
           key: dsh-runtime-r17-arm64-${{ hashFiles('runtime/build-runtime.sh', 'runtime/lib/rtbuild.py', 'runtime/locks/**/package*.json', 'runtime/tawcroot/source.json', 'runtime/patches/**') }}
+
+      - name: Pre-warm pinned proot deb from mirror (Termux main purged old rev)
+        if: steps.cache-runtime.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p runtime/.cache/termux
+          PROOT_DEB=runtime/.cache/termux/proot_5.1.107.106_aarch64.deb
+          if [ ! -f "$PROOT_DEB" ]; then
+            curl -fL --retry 3 -o "$PROOT_DEB" https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main/pool/main/p/proot/proot_5.1.107.106_aarch64.deb \
+              || curl -fL --retry 3 -o "$PROOT_DEB" https://mirrors.ustc.edu.cn/termux/apt/termux-main/pool/main/p/proot/proot_5.1.107.106_aarch64.deb
+            echo "0ac16044ed235e085e9f18ad34ae96220ef46d60a81449b60a65aa18de7c5fa  $PROOT_DEB" | sha256sum -c -
+          fi
 
       - name: Build arm64 r17 runtime bundle
         if: steps.cache-runtime.outputs.cache-hit != 'true'
