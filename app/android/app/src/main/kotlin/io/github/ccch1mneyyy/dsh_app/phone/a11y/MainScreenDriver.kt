@@ -1862,9 +1862,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 else coordinateChangeMessage(cap.windows, ownPackage, point.first, point.second, snap.observation, current)
                 return ActionResult(false, reason, toSnapshot(publish(cap, false)))
             }
-            val shot = captureVerificationShot(cap)
+            val nowPreShot = SystemClock.uptimeMillis()
+            val reuseFreshImage = image.isFresh(nowPreShot) && (nowPreShot - image.capturedUptimeMs) <= 15_000L
+            val shot = if (reuseFreshImage) null else captureVerificationShot(cap)
             verificationShot = shot
-            val currentImage = shot?.observation
+            val currentImage = if (reuseFreshImage) image else shot?.observation
             if (cancelled(gen)) throw InterruptedException()
             // Only this existing verification image may continue the same ordinary native tap.
             // Preparing it never changes the old image's time, publication or source policy.

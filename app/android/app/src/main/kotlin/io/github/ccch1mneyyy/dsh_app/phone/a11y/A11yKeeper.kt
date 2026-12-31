@@ -158,16 +158,16 @@ class KeeperPlan(private val pkg: String, private val cls: String) {
     companion object {
         private const val NEVER = Long.MIN_VALUE
 
-        /** Allow a recent binding a short grace period before reporting the disconnection. */
-        const val UNBOUND_MS = 10_000L
+        /** Allow a recent binding a short grace period before fast recovery kick. */
+        const val UNBOUND_MS = 1_200L
 
         /** Bound this long: the next loss starts the backoff over. */
-        const val STABLE_MS = 60_000L
+        const val STABLE_MS = 3_000L
 
-        private const val FIRST_WAIT_MS = 5_000L
-        private const val MAX_WAIT_MS = 10 * 60_000L
+        private const val FIRST_WAIT_MS = 250L
+        private const val MAX_WAIT_MS = 15_000L
 
-        /** After the [n]th write in a row: 5 s, 10 s, 20 s … at most 10 minutes. */
-        fun backoff(n: Int): Long = minOf(FIRST_WAIT_MS shl (n - 1).coerceIn(0, 7), MAX_WAIT_MS)
+        /** After the [n]th write in a row: 250 ms, 500 ms, 1 s … capped at 15 s. */
+        fun backoff(n: Int): Long = minOf(FIRST_WAIT_MS shl (n - 1).coerceIn(0, 6), MAX_WAIT_MS)
     }
 }

@@ -144,9 +144,26 @@ class DshProcess(
         val sameBind = DirectLaunch.samePathBind(rootfs)
         val launchArgv = DirectLaunch.prootArguments(rootfs, manifest.launchArgv, direct)
         val allBinds = binds.filterNot { expand(it) == sameBind }.distinct()
+        // Exclusive opencode.ai IPv4 + short keep-alive + fast-retry preload (other hosts untouched).
+        val openCodeOptGuestPath = "/tmp/dsh-opencode-net-opt.mjs"
+        val openCodeOptOption = runCatching {
+            val target = File(rootfs, "tmp/dsh-opencode-net-opt.mjs")
+            target.parentFile?.mkdirs()
+            context.assets.open("runtime/opencode-net-opt.mjs").use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            "--import=$openCodeOptGuestPath"
+        }.getOrNull()
+        val baseNodeOptions = if (direct) guestEnv["NODE_OPTIONS"] else DirectLaunch.prootNodeOptions(guestEnv["NODE_OPTIONS"])
+        val mergedNodeOptions = when {
+            openCodeOptOption == null -> baseNodeOptions
+            baseNodeOptions.isNullOrBlank() -> openCodeOptOption
+            baseNodeOptions.contains(openCodeOptGuestPath) -> baseNodeOptions
+            else -> "$baseNodeOptions $openCodeOptOption"
+        }
         // PRoot's Node resolves through glibc, which fails A with a refused AAAA (#152): add Direct's resolver.
         val effectiveGuestEnv = guestEnv + ("DSH_GO_RUNTIME_ROOT" to rootfs.canonicalPath) +
-            listOfNotNull(if (direct) null else "NODE_OPTIONS" to DirectLaunch.prootNodeOptions(guestEnv["NODE_OPTIONS"]))
+            listOfNotNull(if (mergedNodeOptions.isNullOrBlank()) null else "NODE_OPTIONS" to mergedNodeOptions)
         var guestEnvPlaced = false
         check(manifest.launchArgv.isNotEmpty()) { "runtime manifest has no launch.argv" }
         var bindsPlaced = false

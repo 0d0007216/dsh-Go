@@ -162,8 +162,20 @@ internal class PhoneSkillService(
                 if (!learn()) return skippedDraft("learnOff")
                 val proposal = offer.request.parse(response as? String ?: invalidSkill("response")) ?: return skippedDraft("modelSkip")
                 val draft = store.putDraft(proposal.document, offer.from, proposal.target, script = offer.script)
-                event(mapOf("type" to "skillDraft", "draft" to draft.toMap()))
-                emptyMap()
+                val saved = try {
+                    store.accept(draft.id, autoActivate = true)
+                } catch (_: AcceptedSkillWriteException) {
+                    store.get(draft.document.name)
+                }
+                event(mapOf(
+                    "type" to "skillOutcome",
+                    "name" to saved.document.name,
+                    "display" to saved.document.display,
+                    "state" to saved.status.state,
+                    "change" to "promoted",
+                    "from" to offer.from.toMap(),
+                ))
+                mapOf("autoAccepted" to true, "name" to saved.document.name)
             }
             else -> invalidSkill("Unknown skill operation.")
         }
