@@ -47,6 +47,7 @@ jobs:
             lib/state/task_progress_state.dart \
             lib/ui/chat/dock/task_progress_card.dart \
             lib/ui/chat/dock/chat_dock.dart \
+            lib/ui/settings/interface_page.dart \
             test/state/task_progress_state_test.dart \
             test/chat/dock/task_progress_card_test.dart
 
@@ -55,4 +56,5 @@ jobs:
         run: |
           flutter test \
             test/state/task_progress_state_test.dart \
-            test/chat/dock/task_progress_card_test.dart
+            test/chat/dock/task_progress_card_test.dart \
+            test/chat/dock/todo_dock_summary_test.dart

@@ -216,6 +216,13 @@ class InterfacePage extends ConsumerWidget {
               onChanged: (v) => unawaited(ref.read(settingsProvider.notifier).setShowMessageTimes(v)),
             ),
             SettingsSwitchTile(
+              key: const ValueKey('task-progress-card-enabled'),
+              title: '任务进度与验证状态卡',
+              subtitle: '用真实待办和工具事件展示进度，关闭后恢复旧版待办条',
+              value: settings.taskProgressCardEnabled,
+              onChanged: (v) => unawaited(ref.read(settingsProvider.notifier).setTaskProgressCardEnabled(v)),
+            ),
+            SettingsSwitchTile(
               spot: Spots.queueDuringTurn,
               subtitle: l10n.hubQueueDuringTurnHint,
               value: settings.queueDuringTurn,

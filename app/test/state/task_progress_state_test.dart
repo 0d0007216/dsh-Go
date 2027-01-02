@@ -1,3 +1,4 @@
+import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/task_progress_state.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -273,5 +274,55 @@ void main() {
       previous: prev,
     );
     expect(crossSession, isNull);
+  });
+
+  test('remote host stays hidden when idle and isolates from local host', () {
+    final remoteEmpty = deriveTaskProgress(
+      hostKey: 'ssh:pc',
+      sessionId: 's1',
+      items: const [],
+      todos: null,
+      turns: [_turn(1, startSeq: 1)],
+      running: false,
+      stopping: false,
+      streamLost: false,
+      resyncing: false,
+      hasOpenApproval: false,
+    );
+    expect(remoteEmpty, isNull);
+
+    final localPrev = deriveTaskProgress(
+      hostKey: 'local',
+      sessionId: 's1',
+      items: [_tool(name: 'edit_file', seq: 10)],
+      todos: const [TodoItem('本地任务', 'completed')],
+      turns: [_turn(1, startSeq: 1)],
+      running: false,
+      stopping: false,
+      streamLost: false,
+      resyncing: false,
+      hasOpenApproval: false,
+    );
+    final remoteSwitch = deriveTaskProgress(
+      hostKey: 'ssh:pc',
+      sessionId: 's1',
+      items: const [],
+      todos: null,
+      turns: [_turn(2, startSeq: 1)],
+      running: true,
+      stopping: false,
+      streamLost: false,
+      resyncing: false,
+      hasOpenApproval: false,
+      previous: localPrev,
+    );
+    expect(remoteSwitch, isNull);
+  });
+
+  test('taskProgressCardEnabled defaults on and toggles cleanly off for rollback', () {
+    const defaults = AppSettings();
+    expect(defaults.taskProgressCardEnabled, isTrue);
+    final rolledBack = defaults.copyWith(taskProgressCardEnabled: false);
+    expect(rolledBack.taskProgressCardEnabled, isFalse);
   });
 }
