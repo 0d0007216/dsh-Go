@@ -589,6 +589,7 @@ class ChatController extends Notifier<ChatState> {
   void Function()? _checkSshFollow;
   _ChatOperation? _stoppingOperation;
   bool _dirty = false;
+  DateTime? _lastPublishAt;
   // Keep the displayed choice optimistic while the Host can still update
   // the model we should restore on failure (including from another device).
   ModelSelection? _model;
@@ -1586,7 +1587,13 @@ class ChatController extends Notifier<ChatState> {
   /// Coalesces streaming updates to roughly one rebuild per frame.
   void _schedule() {
     _dirty = true;
-    _flush ??= Timer(const Duration(milliseconds: 32), () {
+    if (_flush != null) return;
+    final last = _lastPublishAt;
+    if (last == null || DateTime.now().difference(last) >= const Duration(milliseconds: 12)) {
+      _publish();
+      return;
+    }
+    _flush = Timer(const Duration(milliseconds: 12), () {
       _flush = null;
       if (_dirty) _publish();
     });
@@ -1603,6 +1610,7 @@ class ChatController extends Notifier<ChatState> {
 
   void _publish({bool freshSnapshot = false}) {
     _dirty = false;
+    _lastPublishAt = DateTime.now();
     _moving.removeWhere((_, operation) => !_currentOperation(operation));
     final items = _transcript.items;
     // An RPC acknowledgement isn't a saved tool result. Keep a local editable
@@ -2216,14 +2224,14 @@ class ChatController extends Notifier<ChatState> {
       );
     }
 
-    _echoCheck = Timer(const Duration(seconds: 10), () => _repairGap(operation, missing));
+    _echoCheck = Timer(const Duration(seconds: 2), () => _repairGap(operation, missing));
   }
 
   void _checkQuietFollow(_ChatOperation operation, [bool Function()? visible]) {
     final cursor = _transcript.cursor;
     _gapCheck?.cancel();
     _gapCheck = Timer(
-      const Duration(seconds: 2),
+      const Duration(milliseconds: 600),
       () => _repairGap(operation, () => _transcript.cursor == cursor && (visible?.call() ?? true)),
     );
   }

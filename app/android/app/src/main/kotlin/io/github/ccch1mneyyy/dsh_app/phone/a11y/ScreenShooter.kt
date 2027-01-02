@@ -57,6 +57,7 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
         localOcr.unavailableReason ?: LocalOcrResult.Reason.NO_FRAME)
     private val captureLock = Any()
     private var closed = false
+    @Volatile private var lastCaptureUptimeMs = 0L
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-a11y-shot") }
     private val callbackExecutor = Executor { callback ->
         try {
@@ -82,7 +83,7 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
     fun shoot(window: UiWindow?, screen: Box, marks: List<ScreenElement>, secrets: List<Box>, timeoutMs: Long, image: Boolean = true,
         readLocalText: Boolean = false, localTextPrivacyAllowed: Boolean = false,
         localTextCancelled: () -> Boolean = { false }, frameWanted: ((ByteArray) -> Boolean)? = null,
-        maxImageSide: Int = 1300, readableTree: Boolean = false): Shot {
+        maxImageSide: Int = 1024, readableTree: Boolean = false): Shot {
         require(maxImageSide in 1..1300)
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         // l10n:keep agent screenshot result
@@ -148,7 +149,7 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
             try {
                 draw(scaled, marks, secrets, origin, sx, sy, redactions.redactedBounds)
                 val out = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
                 return Shot(out.toByteArray(), "image/jpeg", geometry, false, null, takenAt,
                     observation, localText, bitmap.width, bitmap.height, viewport,
                     capturedWindowId = if (useWindow) window.id else null,
@@ -188,7 +189,8 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
                             finally { hardware?.recycle() }
                             // l10n:keep agent screenshot result
                             // ScreenshotResult.getTimestamp(): milliseconds on the uptime clock.
-                            val wallClock = ScreenshotClock.wallTime(screenshot.timestamp, SystemClock.uptimeMillis(), System.currentTimeMillis())
+                            lastCaptureUptimeMs = SystemClock.uptimeMillis()
+                            val wallClock = ScreenshotClock.wallTime(screenshot.timestamp, lastCaptureUptimeMs, System.currentTimeMillis())
                             Raw(software, false, if (software == null) "截图失败" else null, wallClock, screenshot.timestamp)
                         } catch (_: Throwable) {
                             // l10n:keep agent screenshot result
@@ -234,9 +236,10 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
             }
             // l10n:keep agent screenshot result
             if (!retry || attempt == 1) return received ?: Raw(null, false, "截图失败")
-            // The retry shares the original budget, including the system interval wait.
-            if (deadline - SystemClock.uptimeMillis() <= 1_050) return received ?: Raw(null, false, "截图超时")
-            Thread.sleep(1_050)
+            // Sleep only the remaining Android screenshot interval instead of a blind 1050ms.
+            val waitMs = (1_020L - (SystemClock.uptimeMillis() - lastCaptureUptimeMs)).coerceIn(120L, 1_050L)
+            if (deadline - SystemClock.uptimeMillis() <= waitMs) return received ?: Raw(null, false, "截图超时")
+            Thread.sleep(waitMs)
         }
         // l10n:keep agent screenshot result
         return Raw(null, false, "截图失败")

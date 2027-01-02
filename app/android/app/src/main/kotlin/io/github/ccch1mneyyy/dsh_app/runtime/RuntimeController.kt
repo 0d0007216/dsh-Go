@@ -815,18 +815,31 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 noteDns(GuestSetup.writeResolvConf(app, installer.rootfs, guestDns), DnsConfigSource.START)
                 val storage = pendingPhoneStorage && PhoneStorage.isGranted(app) && PhoneStorage.binds().isNotEmpty()
                 PhoneStorage.syncShortcut(installer.rootfs, storage)
+                // Fast warm boot: skip rewriting unchanged guest overlays when app+runtime stamp matches.
+                val guestStamp = runCatching {
+                    val info = app.packageManager.getPackageInfo(app.packageName, 0)
+                    val vc = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+                    "$vc|${info.lastUpdateTime}|${manifest.runtimeVersion}"
+                }.getOrNull()
+                val guestStampFile = File(installer.rootfs, "opt/dsh-app/.stamp")
+                val guestAssetsReady = !safe && guestStamp != null &&
+                    runCatching { guestStampFile.readText().trim() == guestStamp }.getOrDefault(false) &&
+                    File(installer.rootfs, "opt/dsh-app/phone/skills.mjs").isFile
                 // Phone control: bridge up and guest files written before DSH starts; off in safe mode.
                 val phone = PhoneControl.get(app).prepareLaunch(installer.rootfs, safe) { log(it, "system") }
                 RootController.get(app).prepareLaunch(installer.rootfs, safe) { log(it, "system") }
-                val searchOverlay = !safe && SessionSearchGuest.writeFiles(installer.rootfs)
+                val searchOverlay = !safe && if (guestAssetsReady && SessionSearchGuest.file(installer.rootfs).isFile) true
+                    else SessionSearchGuest.writeFiles(installer.rootfs)
                 if (!safe && !searchOverlay) {
                     log("[dsh-app] message search overlay not written; searching matches titles only", "system")
                 }
-                val authOverlay = !safe && AppAuthGuest.writeFiles(app, installer.rootfs)
+                val authOverlay = !safe && if (guestAssetsReady && AppAuthGuest.file(installer.rootfs).isFile) true
+                    else AppAuthGuest.writeFiles(app, installer.rootfs)
                 if (!safe && !authOverlay) {
                     log("[dsh-app] subscription sign-in overlay not written; ChatGPT / Claude sign-in is unavailable", "system")
                 }
-                val speechOverlay = !safe && SpeechGuest.writeFiles(installer.rootfs)
+                val speechOverlay = !safe && if (guestAssetsReady && SpeechGuest.file(installer.rootfs).isFile) true
+                    else SpeechGuest.writeFiles(installer.rootfs)
                 if (!safe && !speechOverlay) {
                     log("[dsh-app] voice input overlay not written; the voice model keeps DSH's defaults", "system")
                 }
@@ -854,12 +867,23 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 }
                 // Only the installed native endpoint may advertise SIWC for this launch.
                 env.remove(SiwcStoreBridge.ENV)
-                val launchStore = if (authOverlay && AppAuthGuest.writeSiwcFiles(app, installer.rootfs)) {
+                val siwcReady = if (authOverlay) {
+                    val present = guestAssetsReady && listOf("store.mjs", "oauth.mjs", "provider.mjs")
+                        .all { File(installer.rootfs, "opt/dsh-app/auth/siwc/$it").isFile }
+                    present || AppAuthGuest.writeSiwcFiles(app, installer.rootfs)
+                } else false
+                val launchStore = if (authOverlay && siwcReady) {
                     try { SiwcStoreBridge.start(app) } catch (_: Exception) { null }
                 } else null
                 siwcStore = launchStore
                 if (launchStore != null) env[SiwcStoreBridge.ENV] = launchStore.endpoint
                 else if (authOverlay) log("[dsh-app] OpenAI SIWC secure storage not mounted", "system")
+                if (!safe && !guestAssetsReady && phone && searchOverlay && authOverlay && speechOverlay && siwcReady && guestStamp != null) {
+                    runCatching {
+                        guestStampFile.parentFile?.mkdirs()
+                        guestStampFile.writeText(guestStamp)
+                    }
+                }
                 // startProcess advances runGen under this same monitor. Publish only while
                 // this queued launch still owns that generation; once published, its non-null
                 // process prevents another start from advancing the generation underneath it.

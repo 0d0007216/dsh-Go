@@ -36,7 +36,7 @@ class ProgressiveBlur extends StatelessWidget {
   });
 
   /// Skia/OHOS 回退路径最多叠加的阶梯 [BackdropFilter] 层数（保持与既有 7 层渐进曲线一致）。
-  static const maxFallbackLayers = 7;
+  static const maxFallbackLayers = 4;
 
   /// 模糊增强的方向：
   /// - [AxisDirection.up]：靠近顶边最模糊、向下渐清（用于顶栏）；
@@ -85,7 +85,7 @@ class ProgressiveBlur extends StatelessWidget {
   }
 
   static ui.ImageFilter _filterFor(double sigma) {
-    final key = (sigma * 100).round();
+    final key = (sigma * 4).round();
     final cached = _filterCache[key];
     if (cached != null) return cached;
     if (_filterCache.length >= 64) _filterCache.clear();

@@ -756,12 +756,13 @@ class _MarkdownBodyState extends State<MarkdownBody> {
   @override
   void didUpdateWidget(MarkdownBody oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final effectiveStreaming = widget.streaming && !widget.reveal;
+    final oldEffectiveStreaming = oldWidget.streaming && !oldWidget.reveal;
     final modeChanged =
-        oldWidget.streaming != widget.streaming ||
-        oldWidget.reveal != widget.reveal ||
+        oldEffectiveStreaming != effectiveStreaming ||
         oldWidget.repairBareViews != widget.repairBareViews;
     if (modeChanged) _preparation = null;
-    if (oldWidget.text != widget.text || modeChanged) {
+    if (oldWidget.text != widget.text || modeChanged || oldWidget.reveal != widget.reveal) {
       if (!widget.text.startsWith(oldWidget.text)) {
         _linkHover?.hide();
         _fenceBudget.reset();

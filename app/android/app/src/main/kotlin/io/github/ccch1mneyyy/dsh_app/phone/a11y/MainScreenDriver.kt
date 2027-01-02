@@ -289,7 +289,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 waitEventCount = (scope.waitEventCount ?: 0) - beforeEvents,
                 treeNodeVisits = (scope.treeNodeVisits ?: 0) - beforeNodes)
             val cap = try {
-                waitCapture(clock.count, null, gen, 1_200, 300,
+                waitCapture(clock.count, null, gen, 450, 120,
                     fixedFallback = true, baselineOnFirstRead = true)
             } catch (e: InterruptedException) {
                 if (deadlineWaitStopped(gen, scope)) return stopped()
@@ -1427,9 +1427,25 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 "系统未确认这次${if (a.long) "长按" else "点击"}「$what」完成，可能已有部分效果；请先核对新屏幕，不要直接重试。", ok = false,
                 beforeDispatch = dispatchObservation, dispatchDeadline = deadline,
                 numberedTap = true, admittedTap = admittedTap)
+            // Fake-click guard: some WebView/shopping controls return true from ACTION_CLICK without firing any event.
+            var usedFallbackGesture = false
+            if ((out.via == Actuator.Via.NODE || out.via == Actuator.Via.ANCESTOR) &&
+                navigation == null &&
+                r.el.kind != ElementKind.INPUT &&
+                r.el.kind != ElementKind.CHECKBOX &&
+                r.el.kind != ElementKind.SWITCH &&
+                r.el.kind != ElementKind.RADIO) {
+                clock.awaitChange(before, SystemClock.uptimeMillis() + 220L) { cancelled(gen) || !allowed() }
+                if (clock.count == before && !cancelled(gen) && allowed() && deadline.permits()) {
+                    val clipped = r.el.bounds.intersect(r.cap.screen)
+                    if (!clipped.isEmpty) {
+                        usedFallbackGesture = actuator.tap(clipped.centerX, clipped.centerY, a.long)
+                    }
+                }
+            }
             // l10n:keep agent screen result
             return after(before, r.snap, gen, "已提交${if (a.long) "长按" else "点击"}「$what」。",
-                navigation = navigation.takeIf { out.via == Actuator.Via.NODE },
+                navigation = navigation.takeIf { out.via == Actuator.Via.NODE && !usedFallbackGesture },
                 beforeDispatch = dispatchObservation, dispatchDeadline = deadline,
                 numberedTap = true, admittedTap = admittedTap)
         } finally { r.cap.recycle() }

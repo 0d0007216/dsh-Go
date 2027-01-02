@@ -7,9 +7,11 @@ import { existsSync } from 'node:fs';
 try {
   const STATUS_PATH = process.env.DSH_OPENCODE_STATUS_PATH || '/tmp/dsh-opencode-net-opt.status';
   const status = {
-    version: 'v11-2',
+    version: 'v12-h2',
     agentLoaded: false,
     agentSource: 'none',
+    prewarmed: false,
+    prewarmMs: -1,
     requests: 0,
     retries: 0,
     sseFirstChunkRetries: 0,
@@ -144,8 +146,9 @@ try {
         const undiciFetch = mod?.fetch || mod?.default?.fetch;
         if (typeof Agent === 'function' && typeof undiciFetch === 'function') {
           const agent = new Agent({
-            keepAliveTimeout: 4_000,
-            keepAliveMaxTimeout: 10_000,
+            allowH2: true,
+            keepAliveTimeout: 25_000,
+            keepAliveMaxTimeout: 55_000,
             headersTimeout: 90_000,
             bodyTimeout: 300_000,
             pipelining: 1,
@@ -154,6 +157,20 @@ try {
           status.agentLoaded = true;
           status.agentSource = cand.label;
           flushStatus();
+          // Non-blocking TLS/H2 pre-warm for opencode.ai so the very first user turn skips cold handshake.
+          if (!globalThis.__dshOpenCodeSkipPrewarm) {
+            const t0 = Date.now();
+            Promise.resolve(undiciFetch('https://opencode.ai/zen/go/v1/models', {
+              method: 'HEAD',
+              dispatcher: agent,
+              signal: AbortSignal.timeout(5_000),
+            })).then(async (r) => {
+              try { await r?.body?.cancel?.(); } catch {}
+              status.prewarmed = true;
+              status.prewarmMs = Date.now() - t0;
+              flushStatus();
+            }).catch(() => {});
+          }
           return { agent, fetch: undiciFetch };
         }
       } catch {

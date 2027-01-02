@@ -36,7 +36,7 @@ internal class Actuator(private val service: AccessibilityService, private val o
 
     fun close() { gestureThread.quitSafely() }
 
-    private fun pressDuration(long: Boolean) = if (long) ViewConfiguration.getLongPressTimeout().toLong() + 300 else 60L
+    private fun pressDuration(long: Boolean) = if (long) ViewConfiguration.getLongPressTimeout().toLong() + 300 else 45L
 
     /** Try one node action; use a tap gesture only when neither node nor ancestor offers one. */
     fun click(node: AccessibilityNodeInfo, bounds: Box, screen: Box, long: Boolean,
