@@ -1431,10 +1431,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             var usedFallbackGesture = false
             if ((out.via == Actuator.Via.NODE || out.via == Actuator.Via.ANCESTOR) &&
                 navigation == null &&
-                r.el.kind != ElementKind.INPUT &&
-                r.el.kind != ElementKind.CHECKBOX &&
-                r.el.kind != ElementKind.SWITCH &&
-                r.el.kind != ElementKind.RADIO) {
+                r.el.kind == ElementKind.ITEM &&
+                !r.el.checkable &&
+                !r.el.editable) {
                 clock.awaitChange(before, SystemClock.uptimeMillis() + 220L) { cancelled(gen) || !allowed() }
                 if (clock.count == before && !cancelled(gen) && allowed() && deadline.permits()) {
                     val clipped = r.el.bounds.intersect(r.cap.screen)
