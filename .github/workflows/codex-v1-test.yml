@@ -1,6 +1,9 @@
 name: Codex V1 Verification Tests
 
 on:
+  push:
+    branches:
+      - feat/codex-v1
   workflow_dispatch:
 
 permissions:
