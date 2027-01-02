@@ -164,7 +164,7 @@ class McpServer(
         "capabilities" to mapOf(
             "tools" to mapOf("listChanged" to (unavailableTool != null)),
             "experimental" to mapOf(PhoneCaller.META_KEY to mapOf("v" to 1, "taskIsolation" to 1, "parallelLimit" to 1, "runLifecycle" to 1,
-                "backgroundParallelism" to mapOf("v" to 1, "maxLimit" to 3, "defaultLimit" to 1))),
+                "backgroundParallelism" to mapOf("v" to 1, "maxLimit" to 3, "defaultLimit" to 3))),
         ),
         "serverInfo" to linkedMapOf("name" to "dsh-app-phone", "version" to serverVersion),
     )

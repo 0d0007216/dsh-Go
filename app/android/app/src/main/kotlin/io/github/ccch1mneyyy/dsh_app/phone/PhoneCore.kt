@@ -2030,19 +2030,44 @@ class PhoneCore(
         decision = "stopped",
     )
 
+    private fun awaitMainDriver(owner: PhoneTasks.Owner, maxWaitMs: Long = 3_000L): PhoneDriver? {
+        val initial = env.driver(PhoneScreen.MAIN, owner)
+        if (initial != null && initial.availability().ok) return initial
+        if (!current(owner) || !env.enabled() || env.isLocked()) return env.driver(PhoneScreen.MAIN, owner)
+        var waited = 0L
+        while (waited < maxWaitMs && current(owner) && env.enabled() && !env.isLocked()) {
+            env.sleep(100)
+            waited += 100
+            env.driver(PhoneScreen.MAIN, owner)?.takeIf { it.availability().ok }?.let { return it }
+        }
+        return env.driver(PhoneScreen.MAIN, owner)
+    }
+
     private fun mainScreenAfter(owner: PhoneTasks.Owner, waitForStable: Boolean = false): ScreenSnapshot? {
         if (!current(owner)) return null
-        val d = env.driver(PhoneScreen.MAIN, owner) ?: return null
+        val d = awaitMainDriver(owner) ?: return null
         if (!d.availability().ok) return null
+        fun read(driver: PhoneDriver, useRuntimeWait: Boolean): ScreenSnapshot? {
+            if (!current(owner)) return null
+            val settled = if (useRuntimeWait && waitForStable) driver.awaitRuntime(RuntimeWait(remainingMs = { 3000L }, timeoutMs = 3000L)) else null
+            if (!current(owner)) return null
+            val snap = settled?.frame?.snapshot ?: driver.observe(detail = false, image = false)
+            if (!current(owner)) return null
+            return returnedScreen(driver, snap, owner)
+        }
         return try {
-            if (!current(owner)) return null
-            val settled = if (waitForStable) d.awaitRuntime(RuntimeWait(remainingMs = { 3000L }, timeoutMs = 3000L)) else null
-            if (!current(owner)) return null
-            val snap = settled?.frame?.snapshot ?: d.observe(detail = false, image = false)
-            if (!current(owner)) return null
-            returnedScreen(d, snap, owner)
+            read(d, useRuntimeWait = true)
         } catch (e: InterruptedException) {
-            throw e
+            if (!current(owner) || Thread.currentThread().isInterrupted) throw e
+            try {
+                val fresh = awaitMainDriver(owner, 3_000L) ?: return null
+                if (!fresh.availability().ok) return null
+                read(fresh, useRuntimeWait = false)
+            } catch (retry: InterruptedException) {
+                throw retry
+            } catch (_: Exception) {
+                null
+            }
         } catch (_: Exception) {
             null
         }
@@ -2389,11 +2414,19 @@ class PhoneCore(
         lastScreen = which
         say(owner, if (which == PhoneScreen.BACKGROUND) ui.get("phone_reading_background", "DSH 正在看后台屏") else ui.get("phone_reading_screen", "DSH 正在看屏幕")) // l10n:keep test default
         if (!current(owner)) return stoppedOut(summary)
-        val snap = driver.observe(detail = a.bool("detail") == true, image = a.strictBool("image") == true,
-            automaticImage = !a.provided("image"))
+        val detail = a.bool("detail") == true
+        val image = a.strictBool("image") == true
+        val automaticImage = !a.provided("image")
+        val (activeDriver, snap) = try {
+            driver to driver.observe(detail = detail, image = image, automaticImage = automaticImage)
+        } catch (e: InterruptedException) {
+            if (which != PhoneScreen.MAIN || !current(owner) || Thread.currentThread().isInterrupted) throw e
+            val fresh = awaitMainDriver(owner, 3_000L) ?: throw e
+            fresh to fresh.observe(detail = detail, image = image, automaticImage = automaticImage)
+        }
         if (!current(owner) || !tasks.setAppIfCurrent(owner, snap.appLabel)) return stoppedOut(summary)
         val policy = env.policies()
-        val shown = returnedScreen(driver, snap, owner, policy)
+        val shown = returnedScreen(activeDriver, snap, owner, policy)
         val refused = snap.hidden || safety.checkReadSources(policy,
             snap.readPackages + listOfNotNull(snap.packageName)) != null
         return Out(

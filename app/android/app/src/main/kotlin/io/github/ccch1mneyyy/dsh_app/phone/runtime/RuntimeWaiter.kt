@@ -106,6 +106,6 @@ internal class RuntimeWaiter(private val clock: RuntimeWaitClock) {
 
     companion object {
         /** Two equal, usable observations separated by this interval can confirm a changed UI. */
-        internal const val CONFIRM_MS = 100L
+        internal const val CONFIRM_MS = 50L
     }
 }

@@ -16,7 +16,8 @@ internal class ScreenObservation(
 ) {
     private val secretBounds = secretFieldBounds(windows)
     val hasSecretFields = secretBounds.isNotEmpty()
-    val poorTree = windows.isNotEmpty() && ScreenFormat.textCount(windows) < ScreenFormat.POOR_TREE
+    val poorTree = windows.isNotEmpty() && (unavailable || elements.size < ScreenFormat.POOR_TREE ||
+        ScreenFormat.textCount(windows) < ScreenFormat.POOR_TREE)
     val readableTree = !unavailable && !incomplete && elements.isNotEmpty()
     private data class Window(val id: Int, val kind: WindowKind, val packageName: String?, val title: String?, val bounds: Box)
     // The index and observation keys use the same flatten order. Retain masked keys/bounds, not the raw tree.

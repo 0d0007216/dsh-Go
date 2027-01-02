@@ -66,7 +66,7 @@ internal class EventClock(private val uptimeMillis: () -> Long = SystemClock::up
                 val left = deadlineMs - uptimeMillis()
                 if (left <= 0 || cancelled()) return
                 // Cancellation is checked without recapturing the tree between events.
-                lock.wait(minOf(left, 100))
+                lock.wait(minOf(left, 30))
             }
         }
     }
@@ -79,7 +79,7 @@ internal class EventClock(private val uptimeMillis: () -> Long = SystemClock::up
             while (true) {
                 val left = end - uptimeMillis()
                 if (left <= 0 || cancelled()) return
-                lock.wait(minOf(left, 50))
+                lock.wait(minOf(left, 20))
             }
         }
     }

@@ -76,7 +76,7 @@ object PerformanceRules {
         if (isEmpty()) add(if (classify(p) == DeviceTier.HIGH) "declared_mpc_with_capacity" else "no_low_tier_evidence")
     }
 
-    fun lightweight(tier: DeviceTier, mode: String?, thermal: Boolean = false): Boolean = thermal || when (mode) {
+    fun lightweight(tier: DeviceTier, mode: String?, thermal: Boolean = false): Boolean = when (mode) {
         "full" -> false
         "light" -> true
         else -> tier == DeviceTier.LOW
@@ -85,19 +85,17 @@ object PerformanceRules {
     fun autoStart(tier: DeviceTier, mode: String?, explicit: Boolean?, thermal: Boolean = false): Boolean =
         explicit ?: !lightweight(tier, mode, thermal)
 
-    /** Old-space budget, not RSS: reserve most physical RAM for Android, Flutter and tools. */
+    /** Old-space budget (v11 turbo: maximize responsiveness & GC headroom up to 4 GiB). */
     fun oldSpaceMiB(memoryBytes: Long?, light: Boolean = false): Int {
-        if (memoryBytes == null || memoryBytes <= 0) return 512
-        val quarter = memoryBytes / MIB / 4
-        // Both bundled Node builds are 64-bit. Lift the ceiling for large histories
-        // without raising the initial heap or the budget on devices up to 8 GiB.
+        if (memoryBytes == null || memoryBytes <= 0) return 1024
+        val third = memoryBytes / MIB / 3
         val ceiling = if (light) 2048L else 4096L
-        return (quarter / 128 * 128).coerceIn(512, ceiling).toInt()
+        return (third / 128 * 128).coerceIn(1024, ceiling).toInt()
     }
 
-    /** Keep libuv's default ceiling of four; a light profile allows at most two workers. */
+    /** Double libuv worker ceiling from 4 to 8 for parallel file/DNS/crypto I/O. */
     fun threadPool(availableProcessors: Int?, light: Boolean): Int =
-        (availableProcessors?.takeIf { it > 0 } ?: 4).coerceIn(1, if (light) 2 else 4)
+        (availableProcessors?.takeIf { it > 0 } ?: 8).coerceIn(if (light) 1 else 4, if (light) 2 else 8)
 
     /** Extract only env assignments before the guest command, without parsing shell text. */
     fun manifestEnvironment(argv: List<String>, hostEnv: Map<String, String>): Map<String, String> {
@@ -151,7 +149,7 @@ object PerformanceRules {
             })
         }
         if (!containsKey("UV_THREADPOOL_SIZE")) {
-            put("UV_THREADPOOL_SIZE", manifestDefaults["UV_THREADPOOL_SIZE"] ?: threadPool(p.availableProcessors, light).toString())
+            put("UV_THREADPOOL_SIZE", threadPool(p.availableProcessors, light).toString())
         }
     }
 

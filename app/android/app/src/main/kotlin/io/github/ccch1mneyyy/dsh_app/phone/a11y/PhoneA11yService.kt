@@ -101,8 +101,8 @@ class PhoneA11yService : AccessibilityService() {
         super.onServiceConnected()
         // Re-init can reuse this service object. Retire the old driver/handler before publishing
         // the new one; coordinate starts are on this same main queue and check exact publication.
-        instance?.takeIf { it !== this }?.teardown("无障碍连接已更换") // l10n:keep agent stop reason
-        if (driver != null) teardown("无障碍连接已更换") // l10n:keep agent stop reason
+        instance?.takeIf { it !== this }?.teardown("无障碍连接已更换", notifyStop = false) // l10n:keep agent stop reason
+        if (driver != null) teardown("无障碍连接已更换", notifyStop = false) // l10n:keep agent stop reason
         if (focusInputRetired) {
             if (Build.VERSION.SDK_INT >= 33) focusInputMethod?.reconnect()
             focusInputRetired = false
@@ -137,8 +137,31 @@ class PhoneA11yService : AccessibilityService() {
         // Readable images need source/local revalidation; unreadable images retire on a window event.
         // Only an identified control window is exempt; switching to DSH itself is still a transition.
         if (event != null && invalidatesVisual(event.eventType) {
-            overlay?.ownsWindow(event.windowId) == true
+            overlay?.ownsWindow(event.windowId) == true || isNonContentWindowEvent(event)
         }) driver?.windowChanged()
+    }
+
+    private fun isNonContentWindowEvent(event: AccessibilityEvent): Boolean {
+        val pkg = event.packageName?.toString()
+        if (pkg == "com.android.systemui" && event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) return true
+        val wid = event.windowId
+        if (wid < 0) return false
+        return try {
+            val all = windows ?: return false
+            val w = all.firstOrNull { it.id == wid } ?: return false
+            when (w.type) {
+                android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> true
+                android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM -> {
+                    val r = android.graphics.Rect()
+                    w.getBoundsInScreen(r)
+                    val dm = resources.displayMetrics
+                    val screenArea = (dm.widthPixels.toLong() * dm.heightPixels.toLong()).coerceAtLeast(1L)
+                    val area = r.width().toLong().coerceAtLeast(0L) * r.height().toLong().coerceAtLeast(0L)
+                    area * 2 < screenArea
+                }
+                else -> false
+            }
+        } catch (_: Throwable) { false }
     }
 
     /**
@@ -179,7 +202,7 @@ class PhoneA11yService : AccessibilityService() {
         }
     }
 
-    private fun teardown(reason: String) {
+    private fun teardown(reason: String, notifyStop: Boolean = true) {
         focusInputObservation.retire()
         focusInputRetired = true
         if (instance !== this && driver == null) return
@@ -190,7 +213,10 @@ class PhoneA11yService : AccessibilityService() {
         if (instance === this) instance = null
         invalidateOverlayWindowContext()
         try {
-            PhoneRegistry.controlListener?.onStopAllRequested(reason, PhoneTasks.StopSource.ACCESSIBILITY)
+            if (notifyStop) {
+                val stillEnabled = runCatching { isEnabled(applicationContext) }.getOrDefault(false)
+                PhoneRegistry.controlListener?.onAccessibilityTeardown(reason, stillEnabled)
+            }
         } finally {
             d?.abort()
             o?.destroy()

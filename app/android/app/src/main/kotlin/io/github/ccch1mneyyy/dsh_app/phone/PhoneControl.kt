@@ -424,6 +424,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     // Only accessed on the single-threaded `ticker` executor.
     private var tickFuture: ScheduledFuture<*>? = null
     private var stableKeepFuture: ScheduledFuture<*>? = null
+    private val a11yRebindLock = Any()
+    private var pendingA11yStop: Runnable? = null
     @Volatile private var keptTask = 0L
     private var screenReceiver: BroadcastReceiver? = null
     private val sinks = CopyOnWriteArraySet<(Map<String, Any?>) -> Unit>()
@@ -1497,7 +1499,42 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         sessions.stopAll(reason, source)
     }
 
+    override fun onAccessibilityTeardown(reason: String, stillEnabled: Boolean) {
+        val mayRecover = keeperEnabled(app) && (stillEnabled || A11yKeeper.granted(app))
+        synchronized(a11yRebindLock) {
+            pendingA11yStop?.let { main.removeCallbacks(it) }
+            pendingA11yStop = null
+            if (mayRecover) {
+                val stop = object : Runnable {
+                    override fun run() {
+                        synchronized(a11yRebindLock) {
+                            if (pendingA11yStop === this) pendingA11yStop = null
+                        }
+                        if (!PhoneA11yService.isConnected()) {
+                            onStopAllRequested(reason, PhoneTasks.StopSource.ACCESSIBILITY)
+                        }
+                    }
+                }
+                pendingA11yStop = stop
+                main.postDelayed(stop, A11Y_REBIND_GRACE_MS)
+            }
+        }
+        if (!mayRecover) {
+            onStopAllRequested(reason, PhoneTasks.StopSource.ACCESSIBILITY)
+        } else if (A11yKeeper.granted(app)) {
+            ticker.execute { keep() }
+            ticker.schedule({ if (!PhoneA11yService.isConnected()) keep() }, 1_350L, TimeUnit.MILLISECONDS)
+            ticker.schedule({ if (!PhoneA11yService.isConnected()) keep() }, 3_500L, TimeUnit.MILLISECONDS)
+        }
+    }
+
     override fun onAccessibilityChanged(connected: Boolean) {
+        if (connected) {
+            synchronized(a11yRebindLock) {
+                pendingA11yStop?.let { main.removeCallbacks(it) }
+                pendingA11yStop = null
+            }
+        }
         if (isEnabled()) {
             ticker.execute {
                 keep()
@@ -1629,6 +1666,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
         /** How long a call needing the main screen waits for 自动恢复无障碍 to bring it back. */
         private const val KEEPER_WAIT_MS = 8_000L
+        private const val A11Y_REBIND_GRACE_MS = 10_000L
 
         /** Installer packages of app stores; anything else (or none) counts as sideloaded. */
         private val STORES = setOf(
@@ -1720,7 +1758,7 @@ internal fun phoneNeedsPeriodicTick(
     if (enabled && appVisible && hasSinks && settingsObserving) return true
     // A listed but unbound service is waiting on Android, not a write to retry.
     // The settings observer wakes the keeper if the entry actually disappears.
-    return enabled && !a11yPaused && !a11yConnected && a11yKeeperGranted && !a11yListed()
+    return enabled && !a11yPaused && !a11yConnected && a11yKeeperGranted
 }
 
 /** Strip a stale capacity block; never splice a new limit into old effective/held facts. */
