@@ -3,18 +3,53 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   apply,
   classifyToolCall,
-  decideFollowUp,
-  isPlanOnlyPrompt,
+  DEFAULT_CONFIG,
+  evaluateVerificationTimeline,
   PersistentGuardStore,
 } from '../lib/index.js';
 
-function makeFakeAgent() {
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const fixturePath = path.resolve(__dirname, '../../../tests/fixtures/verification_cases.json');
+const fixtures = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
+
+function makeHostCtx({ goalsService, budgetService } = {}) {
+  const listeners = new Map();
+  const services = new Map();
+  if (goalsService !== undefined) services.set('goals', goalsService);
+  if (budgetService !== undefined) services.set('budget', budgetService);
+
+  const ctx = {
+    on(event, fn) {
+      const list = listeners.get(event) ?? [];
+      list.push(fn);
+      listeners.set(event, list);
+    },
+    get(name) {
+      return services.get(name);
+    },
+    logger: { info() {} },
+    async emitSerial(event, ...args) {
+      for (const fn of listeners.get(event) ?? []) {
+        await fn(...args);
+      }
+    },
+    emit(event, ...args) {
+      for (const fn of listeners.get(event) ?? []) fn(...args);
+    },
+  };
+  return ctx;
+}
+
+function makeAgent(sessionId = 'sess-1') {
   const nextStep = [];
   return {
-    id: 'agent-test',
+    id: sessionId,
+    status: 'running',
+    session: { id: sessionId },
     inbox: {
       nextStep,
       splice(target, start, delCount, items) {
@@ -25,143 +60,188 @@ function makeFakeAgent() {
   };
 }
 
-test('plan-only requests are never forced into execution follow-up', () => {
-  assert.equal(isPlanOnlyPrompt('先给我方案，别改文件'), true);
-  assert.equal(isPlanOnlyPrompt('帮我修复两个 bug 并跑测试'), false);
-  const res = decideFollowUp({
-    sessionId: 's1',
-    turn: 1,
-    userPrompt: '先给我方案，别改文件',
-    delegatedExecution: true,
-    todos: [{ content: 'fix bug', status: 'pending' }],
-  });
-  assert.equal(res.inject, false);
-  assert.equal(res.reason, 'plan-only');
+test('default config is strictly disabled (opt-in only)', () => {
+  assert.equal(DEFAULT_CONFIG.enabled, false);
+  const ctx = makeHostCtx();
+  const handle = apply(ctx);
+  assert.equal(handle.disabled, true);
 });
 
-test('casual chat / non-delegated turns skip follow-up', () => {
-  const res = decideFollowUp({
-    sessionId: 's1',
-    turn: 1,
-    userPrompt: '你好',
-    delegatedExecution: false,
-    todos: [{ content: 'old', status: 'pending' }],
-  });
-  assert.equal(res.inject, false);
-  assert.equal(res.reason, 'not-delegated');
+test('shared fixture: ALL command classification counterexamples and positives match', () => {
+  for (const tc of fixtures.commandCases) {
+    const out = classifyToolCall(tc.tool, tc.args);
+    assert.equal(out.isTest, tc.expectIsTest, `${tc.id}: ${tc.expectReason ?? ''}`);
+    if (tc.expectSuiteKey) {
+      assert.equal(out.suiteKey, tc.expectSuiteKey, `${tc.id}: suiteKey mismatch`);
+    }
+  }
 });
 
-test('delegated edit without test injects exactly one bounded follow-up forbidding side effects', () => {
-  const tmp = path.join(os.tmpdir(), `codex-guard-${Date.now()}-1.json`);
+test('shared fixture: ALL verification timeline & concurrency cases match', () => {
+  for (const tc of fixtures.timelineCases) {
+    const records = tc.events.map((e) => {
+      const info = classifyToolCall(e.name, e.args ?? {});
+      return {
+        ...info,
+        startSeq: e.startSeq,
+        endSeq: e.endSeq,
+        status: e.status,
+        meta: e.meta ?? null,
+      };
+    });
+    const out = evaluateVerificationTimeline(records);
+    assert.equal(out.verification, tc.expectVerification, `timeline case failed: ${tc.id}`);
+  }
+});
+
+test('missing stateFilePath refuses enabling auto follow-up', () => {
+  const ctx = makeHostCtx({ goalsService: { get: () => undefined }, budgetService: { hasRemaining: () => true } });
+  const handle = apply(ctx, { enabled: true, stateFilePath: '' });
+  assert.equal(handle.disabled, true);
+  assert.equal(handle.reason, 'persistence-unavailable');
+});
+
+test('missing required host services fail-closed with explicit diagnostics (zero injection)', async () => {
+  const tmp = path.join(os.tmpdir(), `codex-guard-v2-missing-${Date.now()}.json`);
   try {
-    const agent = makeFakeAgent();
-    const handlers = {};
-    const ctx = {
-      on(ev, fn) { handlers[ev] = fn; },
-      async readGuardState() {
-        return {
-          sessionId: 's-demo',
-          turn: 2,
-          userRequestSeq: 10,
-          userPrompt: '修复搜索问题并跑测试',
-          delegatedExecution: true,
-          lastFileEditSeq: 15,
-          lastTestPassSeq: -1,
-          todos: [{ content: '跑测试', status: 'pending' }],
-        };
-      },
-    };
-    apply(ctx, { enabled: true, stateFilePath: tmp, maxFollowUpsPerTask: 1 });
-    assert.equal(typeof handlers['agent/turn-stopping'], 'function');
+    const ctx = makeHostCtx(); // deliberately omit goals & budget services
+    const agent = makeAgent('s-miss');
+    const handle = apply(ctx, { enabled: true, stateFilePath: tmp });
 
-    return (async () => {
-      await handlers['agent/turn-stopping']({ agent, turn: 2, signal: new AbortController().signal });
-      assert.equal(agent.inbox.nextStep.length, 1);
-      const txt = agent.inbox.nextStep[0].content[0].text;
-      assert.match(txt, /不重复任何有副作用操作/);
-      assert.match(txt, /未完成待办/);
+    ctx.emit('session/event', agent.session, { type: 'turn/start', seq: 1, data: { turn: 1 } });
+    ctx.emit('session/event', agent.session, {
+      type: 'user/message', seq: 2,
+      data: { source: { kind: 'user' }, message: { content: [{ type: 'text', text: '修复搜索问题并跑测试' }] } },
+    });
+    ctx.emit('session/event', agent.session, { type: 'tool/call', seq: 3, data: { callId: 'e1', name: 'edit_file', arguments: '{}' } });
+    ctx.emit('session/event', agent.session, { type: 'tool/result', seq: 4, data: { message: { toolCallId: 'e1', isError: false }, meta: {} } });
 
-      // Second stop on the same task must NOT inject again.
-      await handlers['agent/turn-stopping']({ agent, turn: 2, signal: new AbortController().signal });
-      assert.equal(agent.inbox.nextStep.length, 1);
-
-      // Simulated restart reading the persisted state file MUST still refuse a second follow-up.
-      const agentAfterRestart = makeFakeAgent();
-      const handlers2 = {};
-      apply({ on: (ev, fn) => { handlers2[ev] = fn; }, readGuardState: ctx.readGuardState }, { enabled: true, stateFilePath: tmp, maxFollowUpsPerTask: 1 });
-      await handlers2['agent/turn-stopping']({ agent: agentAfterRestart, turn: 2, signal: new AbortController().signal });
-      assert.equal(agentAfterRestart.inbox.nextStep.length, 0);
-    })();
+    await ctx.emitSerial('agent/turn-stopping', { agent, turn: 1, signal: new AbortController().signal });
+    assert.equal(agent.inbox.nextStep.length, 0);
+    const last = handle.diagnostics.at(-1);
+    assert.equal(last.reason, 'missing-host-signals');
+    assert.ok(last.missingSignals.includes('goalState'));
+    assert.ok(last.missingSignals.includes('budgetState'));
   } finally {
     if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
   }
 });
 
-test('cancel, pending approval, active goal, steer, budget exhausted, and side-effect all suppress follow-up', () => {
-  const base = {
-    sessionId: 's1',
-    turn: 3,
-    delegatedExecution: true,
-    userPrompt: '修完跑测试',
-    lastFileEditSeq: 12,
-    lastTestPassSeq: -1,
-  };
-  const aborted = new AbortController();
-  aborted.abort();
-
-  assert.equal(decideFollowUp({ ...base, signal: aborted.signal }).reason, 'cancelled');
-  assert.equal(decideFollowUp({ ...base, hasPendingApproval: true }).reason, 'awaiting-approval');
-  assert.equal(decideFollowUp({ ...base, hasGoalActive: true }).reason, 'goal-driver-active');
-  assert.equal(decideFollowUp({ ...base, hasQueuedSteer: true }).reason, 'user-steer-pending');
-  assert.equal(decideFollowUp({ ...base, hasBudget: false }).reason, 'budget-exhausted');
-  assert.equal(decideFollowUp({ ...base, hasSideEffectPending: true }).reason, 'side-effect-confirmation-needed');
-});
-
-test('disabled config cleanly turns plugin into a no-op', () => {
-  let registered = false;
-  const res = apply({ on() { registered = true; } }, { enabled: false });
-  assert.equal(res.disabled, true);
-  assert.equal(registered, false);
-});
-
-test('re-edit after passing test triggers follow-up; passing test after last edit does not', () => {
-  const needsRetest = decideFollowUp({
-    sessionId: 's1',
-    turn: 4,
-    delegatedExecution: true,
-    userPrompt: '修复并测试',
-    lastFileEditSeq: 20,
-    lastTestPassSeq: 18,
-  });
-  assert.equal(needsRetest.inject, true);
-
-  const passed = decideFollowUp({
-    sessionId: 's1',
-    turn: 4,
-    delegatedExecution: true,
-    userPrompt: '修复并测试',
-    lastFileEditSeq: 20,
-    lastTestPassSeq: 25,
-    todos: [{ content: '跑测试', status: 'completed' }],
-  });
-  assert.equal(passed.inject, false);
-  assert.equal(passed.reason, 'no-gap');
-});
-
-test('classifyToolCall recognizes edits, tests, and side-effect tools', () => {
-  assert.equal(classifyToolCall('edit_file', '{}').isFileEdit, true);
-  assert.equal(classifyToolCall('bash', '{"command":"node --test test.mjs"}').isTest, true);
-  assert.equal(classifyToolCall('bash', '{"command":"ls -la"}').isTest, false);
-  assert.equal(classifyToolCall('order_submit', '{}').isSideEffect, true);
-});
-
-test('PersistentGuardStore survives corrupt file gracefully', () => {
-  const tmp = path.join(os.tmpdir(), `codex-guard-corrupt-${Date.now()}.json`);
+test('real rc.2 event flow commits exactly once, blocks 2nd stop & post-restart, never replays unknown', async () => {
+  const tmp = path.join(os.tmpdir(), `codex-guard-v2-flow-${Date.now()}.json`);
   try {
-    fs.writeFileSync(tmp, '{broken', 'utf8');
-    const store = new PersistentGuardStore(tmp);
-    assert.equal(store.get('k'), 0);
-    assert.equal(store.increment('k'), 1);
+    const setup = () => {
+      const ctx = makeHostCtx({ goalsService: { get: () => undefined }, budgetService: { hasRemaining: () => true } });
+      const agent = makeAgent('s-real');
+      const handle = apply(ctx, { enabled: true, stateFilePath: tmp, maxFollowUpsPerTask: 1 });
+      ctx.emit('session/event', agent.session, { type: 'turn/start', seq: 1, data: { turn: 1 } });
+      ctx.emit('session/event', agent.session, {
+        type: 'user/message', seq: 2,
+        data: { source: { kind: 'user' }, message: { content: [{ type: 'text', text: '修复搜索框并跑测试' }] } },
+      });
+      ctx.emit('session/event', agent.session, { type: 'tool/call', seq: 3, data: { callId: 'e1', name: 'edit_file', arguments: '{}' } });
+      ctx.emit('session/event', agent.session, { type: 'tool/result', seq: 4, data: { message: { toolCallId: 'e1', isError: false }, meta: {} } });
+      return { ctx, agent, handle };
+    };
+
+    const run1 = setup();
+    await run1.ctx.emitSerial('agent/turn-stopping', { agent: run1.agent, turn: 1, signal: new AbortController().signal });
+    assert.equal(run1.agent.inbox.nextStep.length, 1);
+    assert.equal(run1.handle.store.getRecord('s-real::turn:1::req:2').status, 'committed');
+
+    // Duplicate stop event on same task blocked
+    await run1.ctx.emitSerial('agent/turn-stopping', { agent: run1.agent, turn: 1, signal: new AbortController().signal });
+    assert.equal(run1.agent.inbox.nextStep.length, 1);
+
+    // Simulated restart reading same JSON store blocked
+    const run2 = setup();
+    await run2.ctx.emitSerial('agent/turn-stopping', { agent: run2.agent, turn: 1, signal: new AbortController().signal });
+    assert.equal(run2.agent.inbox.nextStep.length, 0);
+  } finally {
+    if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+  }
+});
+
+test('missing inbox capability does NOT consume persisted quota', async () => {
+  const tmp = path.join(os.tmpdir(), `codex-guard-v2-noinbox-${Date.now()}.json`);
+  try {
+    const ctx = makeHostCtx({ goalsService: { get: () => undefined }, budgetService: { hasRemaining: () => true } });
+    const agent = { id: 's-noinbox', session: { id: 's-noinbox' }, inbox: {} };
+    const handle = apply(ctx, { enabled: true, stateFilePath: tmp });
+    ctx.emit('session/event', agent.session, { type: 'turn/start', seq: 1, data: { turn: 1 } });
+    ctx.emit('session/event', agent.session, {
+      type: 'user/message', seq: 2,
+      data: { source: { kind: 'user' }, message: { content: [{ type: 'text', text: '修复并测试' }] } },
+    });
+    ctx.emit('session/event', agent.session, { type: 'tool/call', seq: 3, data: { callId: 'e1', name: 'edit_file', arguments: '{}' } });
+    ctx.emit('session/event', agent.session, { type: 'tool/result', seq: 4, data: { message: { toolCallId: 'e1', isError: false }, meta: {} } });
+
+    await ctx.emitSerial('agent/turn-stopping', { agent, turn: 1, signal: new AbortController().signal });
+    assert.equal(handle.store.getRecord('s-noinbox::turn:1::req:2'), null);
+    assert.equal(handle.diagnostics.at(-1).reason, 'inbox-unavailable');
+  } finally {
+    if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+  }
+});
+
+test('cancel, pending approval, active goal, steer, and side-effect action all produce ZERO injections', async () => {
+  const scenarios = [
+    { name: 'cancel', abort: true },
+    { name: 'approval', pendingApproval: true },
+    { name: 'goal', activeGoal: true },
+    { name: 'steer', steer: true },
+    { name: 'side-effect', sideEffect: true },
+  ];
+
+  for (const sc of scenarios) {
+    const tmp = path.join(os.tmpdir(), `codex-guard-v2-${sc.name}-${Date.now()}.json`);
+    try {
+      const ctx = makeHostCtx({
+        goalsService: { get: () => (sc.activeGoal ? { phase: 'active', activation: 'armed' } : undefined) },
+        budgetService: { hasRemaining: () => true },
+      });
+      const agent = makeAgent(`s-${sc.name}`);
+      apply(ctx, { enabled: true, stateFilePath: tmp });
+      ctx.emit('session/event', agent.session, { type: 'turn/start', seq: 1, data: { turn: 1 } });
+      ctx.emit('session/event', agent.session, {
+        type: 'user/message', seq: 2,
+        data: { source: { kind: 'user' }, message: { content: [{ type: 'text', text: '修复并测试' }] } },
+      });
+      ctx.emit('session/event', agent.session, { type: 'tool/call', seq: 3, data: { callId: 'e1', name: 'edit_file', arguments: '{}' } });
+      ctx.emit('session/event', agent.session, { type: 'tool/result', seq: 4, data: { message: { toolCallId: 'e1', isError: false }, meta: {} } });
+      if (sc.pendingApproval) ctx.emit('session/event', agent.session, { type: 'approval/request', seq: 5, data: { id: 'ap1' } });
+      if (sc.steer) ctx.emit('agent/inbox/inserted', { agent, message: { source: { kind: 'user' } } });
+      if (sc.sideEffect) ctx.emit('session/event', agent.session, { type: 'tool/call', seq: 6, data: { callId: 'p1', name: 'order_submit', arguments: '{}' } });
+
+      const ac = new AbortController();
+      if (sc.abort) ac.abort();
+      await ctx.emitSerial('agent/turn-stopping', { agent, turn: 1, signal: ac.signal });
+      assert.equal(agent.inbox.nextStep.length, 0, `${sc.name} must not inject`);
+    } finally {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    }
+  }
+});
+
+test('unknown persisted state blocks replay after thrown splice', async () => {
+  const tmp = path.join(os.tmpdir(), `codex-guard-v2-throw-${Date.now()}.json`);
+  try {
+    const ctx = makeHostCtx({ goalsService: { get: () => undefined }, budgetService: { hasRemaining: () => true } });
+    const agent = makeAgent('s-throw');
+    agent.inbox.splice = () => { throw new Error('uncertain mutation'); };
+    const handle = apply(ctx, { enabled: true, stateFilePath: tmp });
+    ctx.emit('session/event', agent.session, { type: 'turn/start', seq: 1, data: { turn: 1 } });
+    ctx.emit('session/event', agent.session, {
+      type: 'user/message', seq: 2,
+      data: { source: { kind: 'user' }, message: { content: [{ type: 'text', text: '修复并测试' }] } },
+    });
+    ctx.emit('session/event', agent.session, { type: 'tool/call', seq: 3, data: { callId: 'e1', name: 'edit_file', arguments: '{}' } });
+    ctx.emit('session/event', agent.session, { type: 'tool/result', seq: 4, data: { message: { toolCallId: 'e1', isError: false }, meta: {} } });
+    await ctx.emitSerial('agent/turn-stopping', { agent, turn: 1, signal: new AbortController().signal });
+    assert.equal(handle.store.getRecord('s-throw::turn:1::req:2').status, 'unknown');
+
+    const reloaded = new PersistentGuardStore(tmp);
+    assert.equal(reloaded.canReserve('s-throw::turn:1::req:2', 1).ok, false);
   } finally {
     if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
   }

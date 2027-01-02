@@ -82,4 +82,36 @@ void main() {
     expect(find.textContaining('连接中断，状态待同步'), findsOneWidget);
     expect(find.textContaining('/'), findsNothing);
   });
+
+  testWidgets('stopping state stays distinct from confirmed cancel', (tester) async {
+    final snapshot = TaskProgressSnapshot(
+      hostKey: 'local',
+      sessionId: 's1',
+      turnIndex: 3,
+      execution: TaskExecutionState.stopping,
+      verification: TaskVerificationState.unverified,
+      todos: const [],
+      tools: const [
+        TaskToolAction(
+          dedupKey: 'local|s1|3|9',
+          name: 'edit_file',
+          status: ToolStatus.running,
+          eventSeq: 9,
+          isFileEdit: true,
+          isTest: false,
+        ),
+      ],
+      startedAt: DateTime(2027, 1, 2, 12, 0, 0),
+      endedAt: null,
+      clockSkew: Duration.zero,
+      hasFileEdits: true,
+      isFromPreviousTurn: false,
+    );
+
+    await tester.pumpWidget(
+      testApp(Scaffold(body: Center(child: TaskProgressCard(snapshot: snapshot)))),
+    );
+    expect(find.text('正在停止…'), findsOneWidget);
+    expect(find.text('本轮已取消'), findsNothing);
+  });
 }

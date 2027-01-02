@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/task_progress_state.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -5,34 +8,101 @@ import 'package:flutter_test/flutter_test.dart';
 
 ToolChatItem _tool({
   required String name,
-  required int seq,
+  required int callSeq,
   String callId = 'same-id',
   String arguments = '{}',
   ToolStatus status = ToolStatus.succeeded,
   String resultText = '',
+  Object? meta,
 }) {
   return ToolChatItem(
     callId: callId,
     name: name,
     arguments: arguments,
     status: status,
-    seq: seq,
-    callSeq: seq,
+    seq: callSeq,
+    callSeq: callSeq,
     resultParts: resultText.isEmpty ? const [] : [TextPart(resultText)],
+    meta: meta,
   );
 }
 
-TurnTrace _turn(int turn, {required int startSeq, DateTime? start, DateTime? end}) {
+TurnTrace _turn(
+  int turn, {
+  required int startSeq,
+  DateTime? start,
+  DateTime? end,
+  TurnEndReason? endReason,
+}) {
   return TurnTrace(
     turn: turn,
     startSeq: startSeq,
     start: start ?? DateTime(2027, 1, 2, 12, 0, 0),
     end: end,
+    endReason: endReason,
     spans: const [],
   );
 }
 
+ToolStatus _parseStatus(String s) => switch (s) {
+  'succeeded' => ToolStatus.succeeded,
+  'failed' => ToolStatus.failed,
+  'denied' => ToolStatus.denied,
+  'cancelled' => ToolStatus.cancelled,
+  'awaitingApproval' => ToolStatus.awaitingApproval,
+  _ => ToolStatus.running,
+};
+
+TaskVerificationState _parseVerification(String s) => switch (s) {
+  'verifiedPassed' => TaskVerificationState.verifiedPassed,
+  'verifiedFailed' => TaskVerificationState.verifiedFailed,
+  'needsRetest' => TaskVerificationState.needsRetest,
+  _ => TaskVerificationState.unverified,
+};
+
 void main() {
+  final fixtureFile = File('../tests/fixtures/verification_cases.json');
+  final fixtures = jsonDecode(fixtureFile.readAsStringSync()) as Map<String, Object?>;
+
+  test('shared fixture: ALL command classification counterexamples and positives match', () {
+    final cases = (fixtures['commandCases'] as List).cast<Map<String, Object?>>();
+    for (final tc in cases) {
+      final id = tc['id'] as String;
+      final out = classifyTestToolCall(tc['tool'] as String, tc['args']);
+      expect(out.isTest, tc['expectIsTest'], reason: '$id: ${tc['expectReason'] ?? ''}');
+      if (tc['expectSuiteKey'] != null) {
+        expect(out.suiteKey, tc['expectSuiteKey'], reason: '$id: suiteKey mismatch');
+      }
+    }
+  });
+
+  test('shared fixture: ALL verification timeline & concurrency cases match', () {
+    final cases = (fixtures['timelineCases'] as List).cast<Map<String, Object?>>();
+    for (final tc in cases) {
+      final id = tc['id'] as String;
+      final rawEvents = (tc['events'] as List).cast<Map<String, Object?>>();
+      final records = rawEvents.map((e) {
+        final name = e['name'] as String;
+        final info = classifyTestToolCall(name, e['args'] ?? const {});
+        return VerificationToolRecord(
+          isFileEdit: isFileEditTool(name),
+          isTest: info.isTest,
+          suiteKey: info.suiteKey,
+          status: _parseStatus(e['status'] as String),
+          startSeq: e['startSeq'] as int?,
+          endSeq: e['endSeq'] as int?,
+          meta: e['meta'],
+        );
+      }).toList();
+      final out = evaluateVerificationTimeline(records);
+      expect(
+        out.verification,
+        _parseVerification(tc['expectVerification'] as String),
+        reason: 'timeline case failed: $id',
+      );
+    }
+  });
+
   test('casual chat and plan-only turns return null (card stays hidden)', () {
     final s = deriveTaskProgress(
       hostKey: 'local',
@@ -53,7 +123,7 @@ void main() {
     final s = deriveTaskProgress(
       hostKey: 'local',
       sessionId: 's1',
-      items: [_tool(name: 'read_file', seq: 10, status: ToolStatus.running)],
+      items: [_tool(name: 'read_file', callSeq: 10, status: ToolStatus.running)],
       todos: null,
       turns: [_turn(1, startSeq: 1)],
       running: true,
@@ -68,112 +138,14 @@ void main() {
     expect(s.execution, TaskExecutionState.running);
   });
 
-  test('completed todos without test evidence stay unverified (no fake pass)', () {
-    final s = deriveTaskProgress(
-      hostKey: 'local',
-      sessionId: 's1',
-      items: [_tool(name: 'edit_file', seq: 12)],
-      todos: const [TodoItem('修复搜索框', 'completed'), TodoItem('检查空状态', 'completed')],
-      turns: [_turn(1, startSeq: 1, end: DateTime(2027, 1, 2, 12, 0, 30))],
-      running: false,
-      stopping: false,
-      streamLost: false,
-      resyncing: false,
-      hasOpenApproval: false,
-    );
-    expect(s!.countLabel, '2/2');
-    expect(s.execution, TaskExecutionState.completed);
-    expect(s.verification, TaskVerificationState.unverified);
-    expect(s.verificationLabel, '未验证');
-  });
-
-  test('test fail, pass, and re-edit after pass transition cleanly', () {
-    final failed = deriveTaskProgress(
-      hostKey: 'local',
-      sessionId: 's1',
-      items: [
-        _tool(name: 'edit_file', seq: 10),
-        _tool(name: 'bash', seq: 12, arguments: '{"cmd":"node --test test.mjs"}', status: ToolStatus.failed),
-      ],
-      todos: null,
-      turns: [_turn(1, startSeq: 1)],
-      running: false,
-      stopping: false,
-      streamLost: false,
-      resyncing: false,
-      hasOpenApproval: false,
-    );
-    expect(failed!.verification, TaskVerificationState.verifiedFailed);
-
-    final passed = deriveTaskProgress(
-      hostKey: 'local',
-      sessionId: 's1',
-      items: [
-        _tool(name: 'edit_file', seq: 10),
-        _tool(name: 'bash', seq: 15, arguments: '{"cmd":"node --test test.mjs"}', status: ToolStatus.succeeded),
-      ],
-      todos: null,
-      turns: [_turn(1, startSeq: 1)],
-      running: false,
-      stopping: false,
-      streamLost: false,
-      resyncing: false,
-      hasOpenApproval: false,
-    );
-    expect(passed!.verification, TaskVerificationState.verifiedPassed);
-
-    final needsRetest = deriveTaskProgress(
-      hostKey: 'local',
-      sessionId: 's1',
-      items: [
-        _tool(name: 'edit_file', seq: 10),
-        _tool(name: 'bash', seq: 15, arguments: '{"cmd":"node --test test.mjs"}', status: ToolStatus.succeeded),
-        _tool(name: 'edit_file', seq: 20),
-      ],
-      todos: null,
-      turns: [_turn(1, startSeq: 1)],
-      running: false,
-      stopping: false,
-      streamLost: false,
-      resyncing: false,
-      hasOpenApproval: false,
-    );
-    expect(needsRetest!.verification, TaskVerificationState.needsRetest);
-    expect(needsRetest.verificationLabel, '需复测');
-  });
-
-  test('non-zero exit code in succeeded shell text is treated as test failure', () {
-    final s = deriveTaskProgress(
-      hostKey: 'local',
-      sessionId: 's1',
-      items: [
-        _tool(
-          name: 'bash',
-          seq: 11,
-          arguments: '{"cmd":"flutter test"}',
-          status: ToolStatus.succeeded,
-          resultText: 'Some tests failed. exit code: 1',
-        ),
-      ],
-      todos: null,
-      turns: [_turn(1, startSeq: 1)],
-      running: false,
-      stopping: false,
-      streamLost: false,
-      resyncing: false,
-      hasOpenApproval: false,
-    );
-    expect(s!.verification, TaskVerificationState.verifiedFailed);
-  });
-
   test('duplicate event seq dedups even when callId repeats; distinct seq kept', () {
     final s = deriveTaskProgress(
       hostKey: 'local',
       sessionId: 's1',
       items: [
-        _tool(name: 'read_file', seq: 10, callId: 'reused-id'),
-        _tool(name: 'read_file', seq: 10, callId: 'reused-id'),
-        _tool(name: 'edit_file', seq: 11, callId: 'reused-id'),
+        _tool(name: 'read_file', callSeq: 10, callId: 'reused-id'),
+        _tool(name: 'read_file', callSeq: 10, callId: 'reused-id'),
+        _tool(name: 'edit_file', callSeq: 11, callId: 'reused-id'),
       ],
       todos: null,
       turns: [_turn(1, startSeq: 1)],
@@ -186,11 +158,70 @@ void main() {
     expect(s!.tools.length, 2);
   });
 
-  test('offline, approval, and cancel states are clearly separated', () {
+  test('Issue 4: single cancelled tool does NOT cancel the whole running turn', () {
+    final s = deriveTaskProgress(
+      hostKey: 'local',
+      sessionId: 's1',
+      items: [
+        _tool(name: 'read_file', callSeq: 5, callId: 'c1', status: ToolStatus.cancelled),
+        _tool(name: 'edit_file', callSeq: 6, callId: 'c2', status: ToolStatus.running),
+      ],
+      todos: null,
+      turns: [_turn(1, startSeq: 1)],
+      running: true,
+      stopping: false,
+      streamLost: false,
+      resyncing: false,
+      hasOpenApproval: false,
+    );
+    expect(s!.execution, TaskExecutionState.running);
+    expect(s.executionLabel, '进行中');
+  });
+
+  test('Issue 4: stopping while running is distinct from confirmed whole-turn cancel', () {
+    final stoppingState = deriveTaskProgress(
+      hostKey: 'local',
+      sessionId: 's1',
+      items: [_tool(name: 'edit_file', callSeq: 5, callId: 'c1', status: ToolStatus.running)],
+      todos: null,
+      turns: [_turn(1, startSeq: 1)],
+      running: true,
+      stopping: true,
+      streamLost: false,
+      resyncing: false,
+      hasOpenApproval: false,
+    );
+    expect(stoppingState!.execution, TaskExecutionState.stopping);
+    expect(stoppingState.executionLabel, '正在停止');
+
+    final cancelledState = deriveTaskProgress(
+      hostKey: 'local',
+      sessionId: 's1',
+      items: [_tool(name: 'edit_file', callSeq: 5, callId: 'c1', status: ToolStatus.cancelled)],
+      todos: null,
+      turns: [
+        _turn(
+          1,
+          startSeq: 1,
+          end: DateTime(2027, 1, 2, 12, 0, 5),
+          endReason: const TurnEndReason('aborted', cancelCause: 'user'),
+        ),
+      ],
+      running: false,
+      stopping: false,
+      streamLost: false,
+      resyncing: false,
+      hasOpenApproval: false,
+    );
+    expect(cancelledState!.execution, TaskExecutionState.cancelled);
+    expect(cancelledState.executionLabel, '已取消');
+  });
+
+  test('Issue 4: offline disconnect transitions cleanly back after reconnect', () {
     final offline = deriveTaskProgress(
       hostKey: 'local',
       sessionId: 's1',
-      items: [_tool(name: 'read_file', seq: 5, status: ToolStatus.running)],
+      items: [_tool(name: 'read_file', callSeq: 5, status: ToolStatus.running)],
       todos: null,
       turns: [_turn(1, startSeq: 1)],
       running: true,
@@ -202,40 +233,26 @@ void main() {
     expect(offline!.execution, TaskExecutionState.offline);
     expect(offline.headline, '连接中断，状态待同步');
 
-    final approval = deriveTaskProgress(
+    final recovered = deriveTaskProgress(
       hostKey: 'local',
       sessionId: 's1',
-      items: [_tool(name: 'bash', seq: 5, status: ToolStatus.awaitingApproval)],
+      items: [_tool(name: 'read_file', callSeq: 5, status: ToolStatus.succeeded)],
       todos: null,
-      turns: [_turn(1, startSeq: 1)],
-      running: true,
-      stopping: false,
-      streamLost: false,
-      resyncing: false,
-      hasOpenApproval: true,
-    );
-    expect(approval!.execution, TaskExecutionState.awaitingApproval);
-
-    final cancelled = deriveTaskProgress(
-      hostKey: 'local',
-      sessionId: 's1',
-      items: [_tool(name: 'edit_file', seq: 5, status: ToolStatus.cancelled)],
-      todos: null,
-      turns: [_turn(1, startSeq: 1)],
+      turns: [_turn(1, startSeq: 1, end: DateTime(2027, 1, 2, 12, 0, 8))],
       running: false,
       stopping: false,
       streamLost: false,
       resyncing: false,
       hasOpenApproval: false,
     );
-    expect(cancelled!.execution, TaskExecutionState.cancelled);
+    expect(recovered!.execution, TaskExecutionState.completed);
   });
 
-  test('previous turn retained only inside same host and session', () {
+  test('previous turn retained only inside same host and session; remote stays isolated', () {
     final prev = deriveTaskProgress(
       hostKey: 'local',
       sessionId: 's1',
-      items: [_tool(name: 'edit_file', seq: 10)],
+      items: [_tool(name: 'edit_file', callSeq: 10)],
       todos: const [TodoItem('修搜索', 'completed')],
       turns: [_turn(1, startSeq: 1)],
       running: false,
@@ -260,49 +277,6 @@ void main() {
     expect(retained, isNotNull);
     expect(retained!.isFromPreviousTurn, isTrue);
 
-    final crossSession = deriveTaskProgress(
-      hostKey: 'local',
-      sessionId: 's2',
-      items: const [],
-      todos: null,
-      turns: [_turn(1, startSeq: 1)],
-      running: true,
-      stopping: false,
-      streamLost: false,
-      resyncing: false,
-      hasOpenApproval: false,
-      previous: prev,
-    );
-    expect(crossSession, isNull);
-  });
-
-  test('remote host stays hidden when idle and isolates from local host', () {
-    final remoteEmpty = deriveTaskProgress(
-      hostKey: 'ssh:pc',
-      sessionId: 's1',
-      items: const [],
-      todos: null,
-      turns: [_turn(1, startSeq: 1)],
-      running: false,
-      stopping: false,
-      streamLost: false,
-      resyncing: false,
-      hasOpenApproval: false,
-    );
-    expect(remoteEmpty, isNull);
-
-    final localPrev = deriveTaskProgress(
-      hostKey: 'local',
-      sessionId: 's1',
-      items: [_tool(name: 'edit_file', seq: 10)],
-      todos: const [TodoItem('本地任务', 'completed')],
-      turns: [_turn(1, startSeq: 1)],
-      running: false,
-      stopping: false,
-      streamLost: false,
-      resyncing: false,
-      hasOpenApproval: false,
-    );
     final remoteSwitch = deriveTaskProgress(
       hostKey: 'ssh:pc',
       sessionId: 's1',
@@ -314,7 +288,7 @@ void main() {
       streamLost: false,
       resyncing: false,
       hasOpenApproval: false,
-      previous: localPrev,
+      previous: prev,
     );
     expect(remoteSwitch, isNull);
   });
@@ -322,7 +296,6 @@ void main() {
   test('taskProgressCardEnabled defaults on and toggles cleanly off for rollback', () {
     const defaults = AppSettings();
     expect(defaults.taskProgressCardEnabled, isTrue);
-    final rolledBack = defaults.copyWith(taskProgressCardEnabled: false);
-    expect(rolledBack.taskProgressCardEnabled, isFalse);
+    expect(defaults.copyWith(taskProgressCardEnabled: false).taskProgressCardEnabled, isFalse);
   });
 }

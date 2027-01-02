@@ -116,7 +116,7 @@ class _TaskProgressCardState extends State<TaskProgressCard> {
     final count = s.countLabel;
     final leadingColor = s.execution == TaskExecutionState.offline
         ? colors.error
-        : s.execution == TaskExecutionState.awaitingApproval
+        : (s.execution == TaskExecutionState.awaitingApproval || s.execution == TaskExecutionState.stopping)
         ? const Color(0xFFD97706)
         : colors.onSurfaceVariant;
 
@@ -227,7 +227,8 @@ class _TaskProgressCardState extends State<TaskProgressCard> {
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
                             child: Text(
-                              '执行状态：${s.executionLabel} ｜ 验证状态：${s.verificationLabel}',
+                              '执行状态：${s.executionLabel} ｜ 验证状态：${s.verificationLabel}'
+                              '${s.failedSuites.isEmpty ? '' : '（失败套件：${s.failedSuites.join('、')}）'}',
                               style: DockText.detail(context, color: _verificationColor(context, s.verification)),
                             ),
                           ),

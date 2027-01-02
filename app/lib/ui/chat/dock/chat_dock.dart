@@ -91,6 +91,7 @@ class _TodoDockSlotState extends ConsumerState<TodoDockSlot> {
           streamLost: s.streamLost,
           resyncing: s.resyncing,
           hasOpenApproval: s.openApproval != null,
+          events: ref.read(chatProvider(sessionId).notifier).events,
           clockSkew: s.clockSkew,
           previous: _lastSnapshot,
         ),

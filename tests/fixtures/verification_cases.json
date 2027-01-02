@@ -1,0 +1,158 @@
+{
+  "description": "Shared cross-platform test-detection and verification-state fixtures for both Flutter (task_progress_state.dart) and Node (plugins/dsh-codex-guard/lib/index.js).",
+  "commandCases": [
+    {
+      "id": "cmd-echo-test",
+      "tool": "bash",
+      "args": { "command": "echo test" },
+      "expectIsTest": false,
+      "expectReason": "echo prints literal word test"
+    },
+    {
+      "id": "cmd-cat-test-js",
+      "tool": "bash",
+      "args": { "command": "cat test.js" },
+      "expectIsTest": false,
+      "expectReason": "cat reads a file named test.js"
+    },
+    {
+      "id": "cmd-git-diff-test-path",
+      "tool": "bash",
+      "args": { "command": "git diff -- test/foo" },
+      "expectIsTest": false,
+      "expectReason": "git diff touches a test path"
+    },
+    {
+      "id": "cmd-echo-node-test",
+      "tool": "bash",
+      "args": { "command": "echo \"node --test\"" },
+      "expectIsTest": false,
+      "expectReason": "only outputs a test command string"
+    },
+    {
+      "id": "cmd-compound-semicolon-mask",
+      "tool": "bash",
+      "args": { "command": "node --test a.mjs ; echo ok" },
+      "expectIsTest": false,
+      "expectReason": "compound command masks exit code"
+    },
+    {
+      "id": "cmd-compound-or-true",
+      "tool": "bash",
+      "args": { "command": "node --test a.mjs || true" },
+      "expectIsTest": false,
+      "expectReason": "|| true masks failure"
+    },
+    {
+      "id": "cmd-pipe-mask",
+      "tool": "bash",
+      "args": { "command": "node --test a.mjs | cat" },
+      "expectIsTest": false,
+      "expectReason": "pipe masks upstream test exit code"
+    },
+    {
+      "id": "cmd-background-test",
+      "tool": "bash",
+      "args": { "command": "node --test test.mjs", "run_in_background": true },
+      "expectIsTest": false,
+      "expectReason": "background launch has no final exit status"
+    },
+    {
+      "id": "cmd-cwd-only-test",
+      "tool": "bash",
+      "args": { "cwd": "/work/test-project", "command": "ls -la" },
+      "expectIsTest": false,
+      "expectReason": "test appears only in cwd"
+    },
+    {
+      "id": "cmd-positive-node-test",
+      "tool": "bash",
+      "args": { "command": "node --test test.mjs" },
+      "expectIsTest": true,
+      "expectSuiteKey": "node --test test.mjs"
+    },
+    {
+      "id": "cmd-positive-flutter-test",
+      "tool": "bash",
+      "args": { "command": "flutter test test/state/task_progress_state_test.dart" },
+      "expectIsTest": true,
+      "expectSuiteKey": "flutter test test/state/task_progress_state_test.dart"
+    },
+    {
+      "id": "cmd-positive-env-pnpm-test",
+      "tool": "bash",
+      "args": { "command": "CI=1 pnpm test" },
+      "expectIsTest": true,
+      "expectSuiteKey": "pnpm test"
+    }
+  ],
+  "timelineCases": [
+    {
+      "id": "tl-pass-after-edit",
+      "expectVerification": "verifiedPassed",
+      "events": [
+        { "kind": "edit", "name": "edit_file", "startSeq": 10, "endSeq": 11, "status": "succeeded" },
+        { "kind": "bash", "name": "bash", "args": { "command": "node --test test.mjs" }, "startSeq": 12, "endSeq": 14, "status": "succeeded", "meta": { "exitCode": 0 } }
+      ]
+    },
+    {
+      "id": "tl-test-fail",
+      "expectVerification": "verifiedFailed",
+      "events": [
+        { "kind": "edit", "name": "edit_file", "startSeq": 10, "endSeq": 11, "status": "succeeded" },
+        { "kind": "bash", "name": "bash", "args": { "command": "node --test test.mjs" }, "startSeq": 12, "endSeq": 14, "status": "succeeded", "meta": { "exitCode": 1 } }
+      ]
+    },
+    {
+      "id": "tl-suite-a-fail-then-suite-b-pass",
+      "expectVerification": "verifiedFailed",
+      "events": [
+        { "kind": "edit", "name": "edit_file", "startSeq": 5, "endSeq": 6, "status": "succeeded" },
+        { "kind": "bash", "name": "bash", "args": { "command": "node --test a.mjs" }, "startSeq": 10, "endSeq": 12, "status": "succeeded", "meta": { "exitCode": 1 } },
+        { "kind": "bash", "name": "bash", "args": { "command": "node --test b.mjs" }, "startSeq": 13, "endSeq": 15, "status": "succeeded", "meta": { "exitCode": 0 } }
+      ]
+    },
+    {
+      "id": "tl-suite-a-fail-then-rerun-pass",
+      "expectVerification": "verifiedPassed",
+      "events": [
+        { "kind": "edit", "name": "edit_file", "startSeq": 5, "endSeq": 6, "status": "succeeded" },
+        { "kind": "bash", "name": "bash", "args": { "command": "node --test a.mjs" }, "startSeq": 10, "endSeq": 12, "status": "succeeded", "meta": { "exitCode": 1 } },
+        { "kind": "bash", "name": "bash", "args": { "command": "node --test a.mjs" }, "startSeq": 13, "endSeq": 15, "status": "succeeded", "meta": { "exitCode": 0 } }
+      ]
+    },
+    {
+      "id": "tl-concurrent-edit-finishes-after-test-starts",
+      "expectVerification": "unverified",
+      "events": [
+        { "kind": "edit", "name": "edit_file", "startSeq": 10, "endSeq": 15, "status": "succeeded" },
+        { "kind": "bash", "name": "bash", "args": { "command": "node --test test.mjs" }, "startSeq": 11, "endSeq": 16, "status": "succeeded", "meta": { "exitCode": 0 } }
+      ]
+    },
+    {
+      "id": "tl-reedit-after-pass",
+      "expectVerification": "needsRetest",
+      "events": [
+        { "kind": "edit", "name": "edit_file", "startSeq": 10, "endSeq": 11, "status": "succeeded" },
+        { "kind": "bash", "name": "bash", "args": { "command": "node --test test.mjs" }, "startSeq": 12, "endSeq": 14, "status": "succeeded", "meta": { "exitCode": 0 } },
+        { "kind": "edit", "name": "edit_file", "startSeq": 20, "endSeq": 21, "status": "succeeded" }
+      ]
+    },
+    {
+      "id": "tl-missing-structured-exitcode",
+      "expectVerification": "unverified",
+      "events": [
+        { "kind": "edit", "name": "edit_file", "startSeq": 10, "endSeq": 11, "status": "succeeded" },
+        { "kind": "bash", "name": "bash", "args": { "command": "node --test test.mjs" }, "startSeq": 12, "endSeq": 14, "status": "succeeded", "meta": {} }
+      ]
+    },
+    {
+      "id": "tl-echo-test-does-not-verify-edit",
+      "expectVerification": "unverified",
+      "events": [
+        { "kind": "edit", "name": "edit_file", "startSeq": 10, "endSeq": 11, "status": "succeeded" },
+        { "kind": "bash", "name": "bash", "args": { "command": "echo test" }, "startSeq": 12, "endSeq": 14, "status": "succeeded", "meta": { "exitCode": 0 } }
+      ]
+    }
+  ]
+}
