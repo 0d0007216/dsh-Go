@@ -51,6 +51,17 @@ jobs:
             test/state/task_progress_state_test.dart \
             test/chat/dock/task_progress_card_test.dart
 
+      - name: Install Noto CJK test fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-cjk > /dev/null
+          mkdir -p "$RUNNER_TEMP/noto-cjk"
+          ln -sf "$(find /usr/share/fonts -name 'NotoSansCJK-Light.ttc' | head -n1 || find /usr/share/fonts -name 'NotoSansCJK-Regular.ttc' | head -n1)" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Light.ttc"
+          ln -sf "$(find /usr/share/fonts -name 'NotoSansCJK-Regular.ttc' | head -n1)" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Regular.ttc"
+          ln -sf "$(find /usr/share/fonts -name 'NotoSansCJK-Bold.ttc' | head -n1)" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Bold.ttc"
+          ls -la "$RUNNER_TEMP/noto-cjk"
+          echo "DSH_TEST_FONT_DIR=$RUNNER_TEMP/noto-cjk" >> "$GITHUB_ENV"
+
       - name: Run P2 unit and widget tests
         working-directory: app
         run: |
