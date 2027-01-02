@@ -1,0 +1,55 @@
+name: Codex V1 Verification Tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: 3.47.7
+  NODE_VERSION: 24.22.3
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Run P3 Cordis guard plugin tests
+        run: node --test plugins/dsh-codex-guard/test/guard.test.mjs
+
+      - name: Install Flutter dependencies
+        working-directory: app
+        run: flutter pub get --enforce-lockfile
+
+      - name: Analyze modified and added Dart files
+        working-directory: app
+        run: |
+          flutter analyze \
+            lib/state/settings_state.dart \
+            lib/state/task_progress_state.dart \
+            lib/ui/chat/dock/task_progress_card.dart \
+            lib/ui/chat/dock/chat_dock.dart \
+            test/state/task_progress_state_test.dart \
+            test/ui/chat/task_progress_card_test.dart
+
+      - name: Run P2 unit and widget tests
+        working-directory: app
+        run: |
+          flutter test \
+            test/state/task_progress_state_test.dart \
+            test/ui/chat/task_progress_card_test.dart

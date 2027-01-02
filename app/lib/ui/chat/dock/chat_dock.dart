@@ -7,10 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../state/chat_state.dart';
 import '../../../state/goal_dock_state.dart';
+import '../../../state/hosts_state.dart' show activeHostProvider;
+import '../../../state/settings_state.dart' show settingsProvider;
+import '../../../state/task_progress_state.dart';
 import '../../../ui_config/ui_config.dart' show UiHideItem, uiHiddenProvider;
 import 'dock_pill.dart';
 import 'goal_bar.dart';
 import 'goal_sheet.dart';
+import 'task_progress_card.dart';
 import 'timeline_bar.dart';
 import 'todo_bar.dart';
 
@@ -42,20 +46,67 @@ class ChatDock extends StatelessWidget {
   }
 }
 
-/// The todo bar's slot: 0 high without a list.
-class TodoDockSlot extends ConsumerWidget {
+/// The todo / task-progress slot: 0 high when idle without todos or tools.
+/// Turning `taskProgressCardEnabled` off cleanly restores the legacy [TodoBar].
+class TodoDockSlot extends ConsumerStatefulWidget {
   const TodoDockSlot({super.key, required this.sessionId});
 
   final String sessionId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TodoDockSlot> createState() => _TodoDockSlotState();
+}
+
+class _TodoDockSlotState extends ConsumerState<TodoDockSlot> {
+  TaskProgressSnapshot? _lastSnapshot;
+
+  @override
+  Widget build(BuildContext context) {
     final hidden = ref.watch(uiHiddenProvider(UiHideItem.todoPill));
-    final (items, running) = ref.watch(chatProvider(sessionId).select((s) => (s.todos, s.running)));
-    final todos = hidden ? null : TodoDockSummary.of(items, running: running);
+    final useEnhanced = ref.watch(settingsProvider.select((s) => s.taskProgressCardEnabled));
+    final sessionId = widget.sessionId;
+
+    if (!useEnhanced) {
+      _lastSnapshot = null;
+      final (items, running) = ref.watch(chatProvider(sessionId).select((s) => (s.todos, s.running)));
+      final todos = hidden ? null : TodoDockSummary.of(items, running: running);
+      return DockSlot(
+        key: const ValueKey('todo'),
+        child: todos == null ? null : TodoBar(key: ValueKey(sessionId), summary: todos),
+      );
+    }
+
+    final host = ref.watch(activeHostProvider);
+    final hostKey = host.id;
+    final snapshot = ref.watch(
+      chatProvider(sessionId).select(
+        (s) => deriveTaskProgress(
+          hostKey: hostKey,
+          sessionId: sessionId,
+          items: s.items,
+          todos: s.todos,
+          turns: s.turns,
+          running: s.running,
+          stopping: s.stopping,
+          streamLost: s.streamLost,
+          resyncing: s.resyncing,
+          hasOpenApproval: s.openApproval != null,
+          clockSkew: s.clockSkew,
+          previous: _lastSnapshot,
+        ),
+      ),
+    );
+    if (snapshot != null && !snapshot.isFromPreviousTurn) {
+      _lastSnapshot = snapshot;
+    } else if (_lastSnapshot != null &&
+        (_lastSnapshot!.hostKey != hostKey || _lastSnapshot!.sessionId != sessionId)) {
+      _lastSnapshot = null;
+    }
     return DockSlot(
       key: const ValueKey('todo'),
-      child: todos == null ? null : TodoBar(key: ValueKey(sessionId), summary: todos),
+      child: hidden || snapshot == null
+          ? null
+          : TaskProgressCard(key: ValueKey('$hostKey|$sessionId'), snapshot: snapshot),
     );
   }
 }

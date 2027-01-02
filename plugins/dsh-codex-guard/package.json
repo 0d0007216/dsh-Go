@@ -1,0 +1,14 @@
+{
+  "name": "dsh-codex-guard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Opt-in, bounded Cordis guard plugin for DSH Go (Codex Phase 1 P3): single follow-up verification check when delegated work stops unfinished or unverified, mutually exclusive with dsh-goal, respecting cancel/approval/steer and persisting dedup state across restarts.",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js"
+  },
+  "scripts": {
+    "test": "node --test test/guard.test.mjs"
+  }
+}
