@@ -48,11 +48,11 @@ jobs:
             lib/ui/chat/dock/task_progress_card.dart \
             lib/ui/chat/dock/chat_dock.dart \
             test/state/task_progress_state_test.dart \
-            test/ui/chat/task_progress_card_test.dart
+            test/chat/dock/task_progress_card_test.dart
 
       - name: Run P2 unit and widget tests
         working-directory: app
         run: |
           flutter test \
             test/state/task_progress_state_test.dart \
-            test/ui/chat/task_progress_card_test.dart
+            test/chat/dock/task_progress_card_test.dart

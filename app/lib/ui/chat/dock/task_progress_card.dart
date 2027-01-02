@@ -124,7 +124,7 @@ class _TaskProgressCardState extends State<TaskProgressCard> {
       button: true,
       expanded: _open,
       label: [
-        if (count != null) count,
+        ?count,
         s.headline,
         if (s.shouldShowVerificationBadge) s.verificationLabel,
         if (elapsed != null) _formatElapsed(elapsed),
