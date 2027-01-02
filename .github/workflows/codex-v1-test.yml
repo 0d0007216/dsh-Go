@@ -56,9 +56,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-noto-cjk > /dev/null
           mkdir -p "$RUNNER_TEMP/noto-cjk"
-          ln -sf "$(find /usr/share/fonts -name 'NotoSansCJK-Light.ttc' | head -n1 || find /usr/share/fonts -name 'NotoSansCJK-Regular.ttc' | head -n1)" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Light.ttc"
-          ln -sf "$(find /usr/share/fonts -name 'NotoSansCJK-Regular.ttc' | head -n1)" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Regular.ttc"
-          ln -sf "$(find /usr/share/fonts -name 'NotoSansCJK-Bold.ttc' | head -n1)" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Bold.ttc"
+          REG="$(find /usr/share/fonts -name 'NotoSansCJK-Regular.ttc' | head -n1)"
+          BOLD="$(find /usr/share/fonts -name 'NotoSansCJK-Bold.ttc' | head -n1)"
+          LIGHT="$(find /usr/share/fonts -name 'NotoSansCJK-Light.ttc' | head -n1)"
+          [ -n "$BOLD" ] || BOLD="$REG"
+          [ -n "$LIGHT" ] || LIGHT="$REG"
+          [ -n "$REG" ] || { echo "No NotoSansCJK font found!"; find /usr/share/fonts -iname '*noto*' | head -n 30; exit 1; }
+          ln -sf "$LIGHT" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Light.ttc"
+          ln -sf "$REG" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Regular.ttc"
+          ln -sf "$BOLD" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Bold.ttc"
           ls -la "$RUNNER_TEMP/noto-cjk"
           echo "DSH_TEST_FONT_DIR=$RUNNER_TEMP/noto-cjk" >> "$GITHUB_ENV"
 
